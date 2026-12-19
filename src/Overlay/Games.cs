@@ -171,20 +171,28 @@ namespace ReplayOverlay {
   readonly Caller call;
   public Dictionary<string,Dictionary<string,object>> Backup=new Dictionary<string,Dictionary<string,object>>(); // источник → прежние capture_mode/window/priority/capture_cursor
   public string SceneBefore,SceneByGame;
-  static readonly string[] Keys={"capture_mode","window","priority","capture_cursor"};
+  static readonly string[] Keys={"capture_mode","window","priority","capture_cursor","cursor"};
   public GameSession(Caller caller){call=caller;}
 
   // Перенаправляет все источники «Захват игры» на окно игры. Уже настроенные на этот exe не трогает (иначе захват перецепится).
   public async Task<List<string>> Capture(GameInfo g,bool cursor) {
    var log=new List<string>(); object raw;
-   var list=await call("GetInputList",Json.D("inputKind","game_capture")); list.TryGetValue("inputs",out raw);
+   var list=await call("GetInputList",Json.D()); list.TryGetValue("inputs",out raw);
    foreach(object o in (raw as object[])??new object[0]) {
-    string name=Json.Str(Json.Obj(o),"inputName");
+    var input=Json.Obj(o);
+    string name=Json.Str(input,"inputName"),kind=Json.Str(input,"inputKind");
+    bool window=kind=="window_capture"&&name=="Игра";
+    if(!window&&kind!="game_capture")continue;
     var r=await call("GetInputSettings",Json.D("inputName",name)); var s=Json.Obj(r.ContainsKey("inputSettings")?r["inputSettings"]:null);
-    bool same=Json.Str(s,"capture_mode")=="window"&&Json.Str(s,"window").EndsWith(":"+GameInfo.Encode(g.FileName),StringComparison.OrdinalIgnoreCase)&&(!s.ContainsKey("capture_cursor")||Json.Bool(s,"capture_cursor")==cursor);
+    string cursorKey=window?"cursor":"capture_cursor";
+    bool same=(window||Json.Str(s,"capture_mode")=="window")&&Json.Str(s,"window")==g.ObsWindow&&
+     (s.ContainsKey(cursorKey)?Json.Bool(s,cursorKey):true)==cursor;
     if(same){log.Add("«"+name+"» уже захватывает "+g.FileName);continue;}
     if(!Backup.ContainsKey(name)){var b=new Dictionary<string,object>();foreach(string k in Keys)b[k]=s.ContainsKey(k)?s[k]:null;Backup[name]=b;}
-    await call("SetInputSettings",Json.D("inputName",name,"inputSettings",Json.D("capture_mode","window","window",g.ObsWindow,"priority",2,"capture_cursor",cursor),"overlay",true));
+    var target=Json.D("window",g.ObsWindow,"priority",2,cursorKey,cursor);
+    if(window)target["method"]=2;
+    else target["capture_mode"]="window";
+    await call("SetInputSettings",Json.D("inputName",name,"inputSettings",target,"overlay",true));
     log.Add("«"+name+"» → окно "+g.FileName);
    }
    return log;
@@ -219,7 +227,9 @@ namespace ReplayOverlay {
     string scene=Json.Str(Json.Obj(sc),"sceneName"); object items;
     (await call("GetSceneItemList",Json.D("sceneName",scene))).TryGetValue("sceneItems",out items);
     foreach(object it in (items as object[])??new object[0]) {
-     var item=Json.Obj(it); if(Json.Str(item,"inputKind")!="game_capture")continue; int id=Json.Int(item,"sceneItemId");
+     var item=Json.Obj(it);
+     if(!IsGameSource(item))continue;
+     int id=Json.Int(item,"sceneItemId");
      var t=Json.Obj((await call("GetSceneItemTransform",Json.D("sceneName",scene,"sceneItemId",id)))["sceneItemTransform"]);
      if(Json.Str(t,"boundsType")!="OBS_BOUNDS_NONE")continue;
      await call("SetSceneItemTransform",Json.D("sceneName",scene,"sceneItemId",id,"sceneItemTransform",Json.D("boundsType","OBS_BOUNDS_SCALE_INNER","boundsWidth",w,"boundsHeight",h,"boundsAlignment",0,"alignment",5,"positionX",0,"positionY",0)));
@@ -227,6 +237,10 @@ namespace ReplayOverlay {
     }
    }
    return log;
+  }
+  public static bool IsGameSource(Dictionary<string,object> item){
+   string kind=Json.Str(item,"inputKind");
+   return kind=="game_capture"||(kind=="window_capture"&&Json.Str(item,"sourceName",Json.Str(item,"inputName"))=="Игра");
   }
   public static bool HasCapture(object[] items){return items.Any(i=>{string k=Json.Str(Json.Obj(i),"inputKind");return k=="game_capture"||k=="monitor_capture"||k=="window_capture";});}
  }

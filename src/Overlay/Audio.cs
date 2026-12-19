@@ -113,7 +113,7 @@ namespace ReplayOverlay {
    return name;
   }
   async Task SaveAndSet(string input,int mask){if(!State.SavedMasks.ContainsKey(input))State.SavedMasks[input]=await GetMask(input);await SetMask(input,mask);}
-  async Task<List<string>> GameCaptures(){return (await Inputs("game_capture")).Select(i=>Json.Str(i,"inputName")).ToList();}
+  async Task<List<string>> GameCaptures(){return (await Inputs(null)).Where(GameSession.IsGameSource).Select(i=>Json.Str(i,"inputName")).ToList();}
   async Task EnableGameAudio(string input) {
    var s=Json.Obj((await call("GetInputSettings",Json.D("inputName",input)))["inputSettings"]);
    if(Json.Bool(s,"capture_audio"))return;
@@ -224,7 +224,7 @@ namespace ReplayOverlay {
   public async Task<List<AudioSource>> Sources(){
    var special=await call("GetSpecialInputs",Json.D());string desktop=Json.Str(special,"desktop1");var res=new List<AudioSource>();
    foreach(var i in await Inputs(null)){string name=Json.Str(i,"inputName"),kind=Json.Str(i,"inputKind");string role;
-    if(name==desktop)role="desktop";else if(kind=="wasapi_input_capture")role="mic";else if(kind=="game_capture")role="game";
+    if(name==desktop)role="desktop";else if(kind=="wasapi_input_capture")role="mic";else if(GameSession.IsGameSource(i))role="game";
     else if(kind=="wasapi_process_output_capture")role=name.StartsWith(AppPrefix)?"app":Json.Str(Json.Obj((await call("GetInputSettings",Json.D("inputName",name)))["inputSettings"]),"window").EndsWith(":Discord.exe",StringComparison.OrdinalIgnoreCase)?"discord":"app";
     else if(kind=="wasapi_output_capture")role="output";else continue;
     var src=new AudioSource{Name=name,Role=role};try{src.Mask=await GetMask(name);}catch(InvalidOperationException){continue;}

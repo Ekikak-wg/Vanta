@@ -63,7 +63,8 @@ namespace ReplayOverlay {
   readonly Dictionary<string,string> gamePrivacy=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase); // exe → screen|none
   readonly PrivacyWatcher privacy=new PrivacyWatcher(); readonly HashSet<string> excluded=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   readonly List<string> hidden=new List<string>(); // «сцена\nid» элементов захвата монитора, выключенных оверлеем
-  readonly Dictionary<string,object[]> sceneItems=new Dictionary<string,object[]>(); string gameScene,desktopScene; bool privacyRunning,privacyAgain;
+  readonly Dictionary<string,object[]> sceneItems=new Dictionary<string,object[]>(); string gameScene,desktopScene; bool privacyAgain;
+  Task privacySync;
   public Overlay(bool previewMode) {
    preview=previewMode;
    using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Overlay.xaml"))window=(Window)XamlReader.Load(stream);
@@ -86,13 +87,13 @@ namespace ReplayOverlay {
    C<ComboBox>("AppBox").DropDownOpened+=(s,e)=>FillApps();
    C<Button>("AddAppButton").Click+=(s,e)=>OpenPicker("Не записывать приложение","Пока окно этого приложения видно на экране, в записи будет только игра.",excluded,n=>{excluded.Add(n);ExclusionsChanged();Message(n+".exe не будет попадать в запись в режиме «Игра и экран»");});
    privacy.Changed+=names=>ApplyPrivacy();
-   C<Button>("RecordButton").Click+=(s,e)=>Run(async()=>{EnsureReady();await engine.ToggleRecord();await Refresh();});
+   C<Button>("RecordButton").Click+=(s,e)=>Run(async()=>{await ToggleRecording();await Refresh();});
    C<Button>("SaveButton").Click+=(s,e)=>Run(SaveReplay);
    C<Button>("MicButton").Click+=(s,e)=>Run(async()=>{EnsureReady();if(micName.Length==0)throw new InvalidOperationException("Микрофон не найден");await engine.ToggleMute(micName);await Refresh();});
    foreach(string n in new[]{"SceneLabel","SceneBox"})C<FrameworkElement>(n).Visibility=Visibility.Collapsed; // сцены движка выбираются режимами «Только игра» / «Игра и экран»
    C<Button>("ApplyButton").Click+=(s,e)=>Run(Apply);
    C<ComboBox>("SceneBox").SelectionChanged+=(s,e)=>{if(!loading&&C<ComboBox>("SceneBox").SelectedItem!=null)Run(async()=>{EnsureReady();await engine.Call("SetCurrentProgramScene",Json.D("sceneName",Convert.ToString(C<ComboBox>("SceneBox").SelectedItem)));});};
-   statsTimer.Tick+=(s,e)=>PollStats();BindBackgroundOptions();BindGames();BindAudio();BindPrivacy();BindClips();BindIndicator();BindShell();BindVideo();BindPicker();BindSystem();clock.Interval=TimeSpan.FromSeconds(1);clock.Tick+=(s,e)=>{if(record)C<TextBlock>("RecordState").Text=(DateTime.Now-recordStart).ToString(@"hh\:mm\:ss");};
+   statsTimer.Tick+=(s,e)=>PollStats();BindBackgroundOptions();BindGames();BindAudio();BindPrivacy();BindClips();BindIndicator();BindShell();BindVideo();BindPicker();BindSystem();BindUpdates();clock.Interval=TimeSpan.FromSeconds(1);clock.Tick+=(s,e)=>{if(record)C<TextBlock>("RecordState").Text=(DateTime.Now-recordStart).ToString(@"hh\:mm\:ss");};
    tray=new WF.NotifyIcon{Icon=AppIcon(),Visible=true,Text=Brand.Name};
    var menu=new WF.ContextMenuStrip();menu.Items.Add("Открыть меню",null,(s,e)=>Show());menu.Items.Add("Сохранить повтор",null,(s,e)=>Run(SaveReplay));menu.Items.Add("Сделать скриншот",null,(s,e)=>Run(TakeScreenshot));menu.Items.Add("Галерея",null,(s,e)=>{Show();Ui(OpenClips);});menu.Items.Add("Открыть журнал",null,(s,e)=>OpenLog());menu.Items.Add(new WF.ToolStripSeparator());menu.Items.Add("Выйти из оверлея",null,(s,e)=>Exit());tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>Show();
    engine.ConnectionChanged+=connected=>Ui(()=>{C<TextBlock>("ConnectionLabel").Text=connected?"Движок записи готов":engine.Home.Installed?"Движок записи запускается…":"Движок записи не установлен";C<Ellipse>("ConnectionDot").Fill=Brush(connected?"#8DCC38":"#D6A45B");UpdateControls();privacy.Enabled=connected&&(excluded.Count>0||hideNotifications);OnConnection(connected);if(connected){sceneItems.Clear();Run(RefreshWhenReady);}});
@@ -103,6 +104,7 @@ namespace ReplayOverlay {
    engine.MuteChanged+=(input,muted)=>Ui(()=>OnMuteChanged(input,muted));
    engine.Exiting+=()=>Ui(()=>{exitStarted=true;if(!ClosedByMenu)Log.Write("Движок записи закрывается");});
    engine.Event+=(type,data)=>Ui(()=>OnEvent(type,data));
+   if(!preview)Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=OnDisplaySettingsChanged;
    window.Loaded+=(s,e)=>Position();
    UpdateControls();
   }
@@ -113,11 +115,11 @@ namespace ReplayOverlay {
   static string FormatDuration(int seconds){return (seconds/60)+":"+(seconds%60).ToString("00");}
   void Ui(Action action){if(!exiting)window.Dispatcher.BeginInvoke(action);}
   void Message(string text){C<TextBlock>("MessageLabel").Text=text;C<TextBlock>("MessageLabel").ToolTip=text;}
-  void EnsureReady(){if(!engine.Connected)throw new InvalidOperationException(engine.Home.Installed?"Движок записи ещё запускается — подождите несколько секунд":ObsEngine.NotInstalled);if(!correctProfile)throw new InvalidOperationException("Подождите: меню получает настройки движка записи");}
+  void EnsureReady(){if(updateInstalling)throw new InvalidOperationException("Дождитесь окончания обновления Vanta");if(!engine.Connected)throw new InvalidOperationException(engine.Home.Installed?"Движок записи ещё запускается — подождите несколько секунд":ObsEngine.NotInstalled);if(!correctProfile)throw new InvalidOperationException("Подождите: меню получает настройки движка записи");}
   async void Run(Func<Task> action){try{await action();}catch(Exception ex){Log.Write("Ошибка: "+ex.Message);Message(ex.Message);if(!window.IsVisible)Notify("Действие не выполнено",ex.Message,ToastKind.Error);}}
   bool acrylic; // размытие фона под панелью (Windows 11 22H2+)
   void InitWindow(){handle=new WindowInteropHelper(window).Handle;HwndSource.FromHwnd(handle).AddHook(Hook);if(!preview&&!Native.SetWindowDisplayAffinity(handle,0x11))Log.Write("Окно меню не удалось исключить из захвата");
-   if(acrylic&&!Backdrop.Apply(handle)){Log.Write("Размытие фона недоступно — обычная подложка");C<Border>("Shell").Background=Brush("#F00D0F13");}ConfigureHotkeys();engine.Start();gamesWatch.Enabled=autoGames;Log.Write("Меню запущено, версия "+Assembly.GetExecutingAssembly().GetName().Version.ToString(3)+(StartedFrom=="--from=reset"?" (после сброса настроек)":StartedFrom=="--from=run"?" (автозапуск: реестр)":StartedFrom=="--from=startup"?" (автозапуск: папка «Автозагрузка»)":""));if(!preview)LaunchObsHidden("при запуске меню");}
+   if(acrylic&&!Backdrop.Apply(handle)){Log.Write("Размытие фона недоступно — обычная подложка");C<Border>("Shell").Background=Brush("#F00D0F13");}ConfigureHotkeys();engine.Start();gamesWatch.Enabled=autoGames;Log.Write("Меню запущено, версия "+Assembly.GetExecutingAssembly().GetName().Version.ToString(3)+(StartedFrom=="--from=reset"?" (после сброса настроек)":StartedFrom=="--from=run"?" (автозапуск: реестр)":StartedFrom=="--from=startup"?" (автозапуск: папка «Автозагрузка»)":""));if(!preview)LaunchObsHidden("при запуске меню");StartUpdateChecks();}
   void UnregisterHotkeys(){for(int i=0;i<Actions.Length;i++)Native.UnregisterHotKey(handle,100+i);}
   void ConfigureHotkeys(){if(handle==IntPtr.Zero)return;UnregisterHotkeys();keyBusy.Clear();
    for(int i=0;i<Actions.Length;i++){Hotkey k;if(keys.TryGetValue(Actions[i][0],out k)&&k!=null)keyBusy[Actions[i][0]]=!Native.RegisterHotKey(handle,100+i,k.Win32Modifiers,k.VirtualKey);}
@@ -133,7 +135,7 @@ namespace ReplayOverlay {
    if(action=="shot"){Run(TakeScreenshot);return;}
    Run(async()=>{EnsureReady();string title,text;
     if(action=="replay"){await ToggleReplay();title="Мгновенный повтор";text=ReplayOn?"Включён":"Выключен";}
-    else if(action=="record"){bool on=await engine.ToggleRecord();title="Запись";text=on?"Начата":"Остановлена";}
+    else if(action=="record"){bool on=await ToggleRecording();title="Запись";text=on?"Начата":"Остановлена";}
     else if(action=="mic"){if(micName.Length==0)throw new InvalidOperationException("Микрофон не найден");bool off=await engine.ToggleMute(micName);title="Микрофон";text=off?"Выключен":"Включён";}
     else{bool desktop=action=="modeDesktop";await SetMode(desktop);title="Что попадает в запись";text=desktop?"Игра и экран":"Только игра";}
     if(!window.IsVisible)Notify(title,text);else Message(title+": "+text.ToLower());await Refresh();});}
@@ -171,9 +173,12 @@ namespace ReplayOverlay {
   public static string StartedFrom=""; // каким способом запущено: --from=run / --from=startup (для журнала)
   static System.Drawing.Icon AppIcon(){try{return System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);}catch{return System.Drawing.SystemIcons.Application;}}
   public void RequestExit(){window.Dispatcher.BeginInvoke(new Action(Exit));}
-  void UpdateControls(){bool ready=engine.Connected&&correctProfile&&!busy;foreach(string n in new[]{"RecordButton","MicButton","ApplyButton","SceneBox","ModeGameButton","ModeDesktopButton","FolderPickButton","DurationApply","ShotButton"})C<FrameworkElement>(n).IsEnabled=ready;
+  void UpdateControls(){bool ready=engine.Connected&&correctProfile&&!busy&&!updateInstalling;foreach(string n in new[]{"RecordButton","MicButton","ApplyButton","SceneBox","ModeGameButton","ModeDesktopButton","FolderPickButton","DurationApply","ShotButton"})C<FrameworkElement>(n).IsEnabled=ready;
    C<Button>("SaveButton").IsEnabled=ready&&ReplayOn;var rs=C<System.Windows.Controls.Primitives.ToggleButton>("ReplaySwitch");rs.IsEnabled=ready&&replayAvailable;rs.IsChecked=ReplayOn;
-   C<System.Windows.Controls.Primitives.ToggleButton>("RecordSwitch").IsChecked=record;C<StackPanel>("RecordTimer").Visibility=record?Visibility.Visible:Visibility.Collapsed;
+   var recordButton=C<Button>("RecordButton");
+   recordButton.Content=record?"Остановить запись":"Начать запись";
+   recordButton.Tag=record?"Recording":null;
+   C<StackPanel>("RecordTimer").Visibility=record?Visibility.Visible:Visibility.Collapsed;
    C<Button>("MicButton").IsEnabled=ready&&micName.Length>0;C<TextBox>("BitrateBox").IsEnabled=ready&&encoderEditable;C<ComboBox>("QualityBox").IsEnabled=ready&&encoderEditable;
    C<TextBlock>("ReplayState").Text=!engine.Connected?"Движок записи не запущен":!replayAvailable?"Буфер повтора выключен в настройках движка записи":ReplayOn?"Включён · хранит последние "+DurationWords(duration):"Выключен";
    C<Button>("MicButton").Content=micMuted?"Выключен":"Включён";C<Button>("MicButton").Foreground=Brush(micMuted?"#F59B92":"#7DF0B0");
@@ -194,7 +199,7 @@ namespace ReplayOverlay {
    }finally{loading=false;}
    C<TextBlock>("ConnectionLabel").Text="Движок записи готов";UpdateControls();
    {var names=new List<string>();foreach(var item in C<ComboBox>("SceneBox").Items)names.Add(Convert.ToString(item));await DetectModeScenes(names);}
-   UpdateMode();ApplyPrivacy();privacy.Kick();RestoreReplay();ApplyGameOnce();StartAudioWatch();
+   UpdateMode();privacy.Kick();await ReconcilePrivacy();RestoreReplay();ApplyGameOnce();StartAudioWatch();
   }finally{refreshing=false;}}
   static void SelectTag(ComboBox box,string tag){foreach(ComboBoxItem item in box.Items)if(Convert.ToString(item.Tag)==tag){box.SelectedItem=item;return;}}
   static void SelectContent(ComboBox box,string text){foreach(ComboBoxItem item in box.Items)if(Convert.ToString(item.Content)==text){box.SelectedItem=item;return;}}
@@ -230,7 +235,7 @@ namespace ReplayOverlay {
    else if(!preferAlt)keys["menu"]=Hotkey.Parse("Ctrl+Alt+Z"); // старая настройка «Клавиши»
    if(p.TryGetValue("excluded",out raw)&&raw is object[])foreach(object x in (object[])raw)if(Convert.ToString(x).Length>0)excluded.Add(Convert.ToString(x));
    if(p.TryGetValue("hiddenItems",out raw)&&raw is object[])foreach(object x in (object[])raw)if(!hidden.Contains(Convert.ToString(x)))hidden.Add(Convert.ToString(x));
-   keepReplay=Opt(p,"keepReplay",true);diagnostics=Opt(p,"diagnostics",true);replayWanted=Opt(p,"replayWanted",true);
+   keepReplay=Opt(p,"keepReplay",true);diagnostics=Opt(p,"diagnostics",true);replayWanted=Opt(p,"replayWanted",true);autoUpdate=Opt(p,"autoUpdate",false);
    autoGames=Opt(p,"autoGames",true);gameRestore=Opt(p,"gameRestore",true);if(p.ContainsKey("gameAction"))gameAction=Json.Str(p,"gameAction");
    foreach(string k in new[]{"myGames","notGames","noCursor"})if(p.TryGetValue(k,out raw)&&raw is object[]){var set=k=="myGames"?myGames:k=="notGames"?notGames:noCursor;foreach(object x in (object[])raw)if(Convert.ToString(x).Length>0)set.Add(Convert.ToString(x));}
    if(p.TryGetValue("gameModes",out raw))foreach(var kv in Json.Obj(raw))gameModes[kv.Key]=Convert.ToString(kv.Value);
@@ -257,15 +262,15 @@ namespace ReplayOverlay {
   readonly Dictionary<string,Dictionary<string,object>> gameBackupLoaded=new Dictionary<string,Dictionary<string,object>>();string sceneBeforeLoaded,sceneByLoaded;
   static bool Opt(Dictionary<string,object> p,string key,bool fallback){return p.ContainsKey(key)?Json.Bool(p,key):fallback;}
   void SavePrefs(){if(resetting)return;try{var hk=new Dictionary<string,string>();foreach(var a in Actions){Hotkey k=HotkeyFor(a[0]);hk[a[0]]=k==null?"":k.Serialize();}
-   AtomicWrite(prefsPath,Json.Encode(Json.D("hotkeys",hk,"excluded",excluded.OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray(),"hiddenItems",hidden.ToArray(),"keepReplay",keepReplay,"diagnostics",diagnostics,"replayWanted",replayWanted,"autoGames",autoGames,"gameRestore",gameRestore,"gameAction",gameAction,"myGames",myGames.OrderBy(x=>x).ToArray(),"notGames",notGames.OrderBy(x=>x).ToArray(),"noCursor",noCursor.OrderBy(x=>x).ToArray(),"gameModes",gameModes,
+   AtomicWrite(prefsPath,Json.Encode(Json.D("hotkeys",hk,"excluded",excluded.OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray(),"hiddenItems",hidden.ToArray(),"keepReplay",keepReplay,"diagnostics",diagnostics,"replayWanted",replayWanted,"autoUpdate",autoUpdate,"autoGames",autoGames,"gameRestore",gameRestore,"gameAction",gameAction,"myGames",myGames.OrderBy(x=>x).ToArray(),"notGames",notGames.OrderBy(x=>x).ToArray(),"noCursor",noCursor.OrderBy(x=>x).ToArray(),"gameModes",gameModes,
     "gameBackup",gameSession==null?null:Json.D("inputs",gameSession.Backup,"before",gameSession.SceneBefore,"by",gameSession.SceneByGame),"audioMode",audioMode,"audioOnly",audioOnly.ToArray(),"audioExcept",audioExcept.ToArray(),"audio",audioState.ToJson(),"hideNotifications",hideNotifications,"dndOnRecord",dndOnRecord,"dndOurs",dndOurs,"strict",strict==null?null:strict.ToJson(),"gamePrivacy",gamePrivacy,"indicator",indicatorMode,"indicatorCorner",indicatorCorner,"ffmpeg",ffmpegPath,"lastDirectory",lastDirectory,"previewSound",previewSound,"precise",precise,"toMp4",toMp4,"shotDir",shotDir,"shotFormat",shotFormat,"shotQuality",shotQuality,"shotSource",shotSource,"keysPanel",keysPanelOn,"replayDir",replayDir,"managed",managed.ToJson(),"cleanup",cleanupOn,"cleanupDays",cleanupDays,"cleanupGb",cleanupGb,"lowDiskGb",lowDiskGb,"toasts",toastsOn,"galleryGrid",gridView,"previewVolume",previewVolume,"clipGames",clipGames,"engine",EngineId)));}catch(Exception ex){Message("Настройки меню не сохранены: "+ex.Message);}}
   async Task<object[]> Items(string scene){object[] items;if(sceneItems.TryGetValue(scene,out items))return items;object raw;var r=await engine.Call("GetSceneItemList",Json.D("sceneName",scene));r.TryGetValue("sceneItems",out raw);items=(raw as object[])??new object[0];sceneItems[scene]=items;return items;}
   static bool Has(object[] items,string kind){return items.Any(i=>Json.Str(Json.Obj(i),"inputKind")==kind);}
   // «Только игра» — сцена с захватом игры без захвата монитора; «Игра и экран» — сцена с захватом монитора.
-  async Task DetectModeScenes(List<string> names){gameScene=null;desktopScene=null;foreach(string n in names){if(n==StrictPrivacy.CoverScene)continue;var items=await Items(n);if(desktopScene==null&&Has(items,"monitor_capture"))desktopScene=n;else if(gameScene==null&&Has(items,"game_capture")&&!Has(items,"monitor_capture"))gameScene=n;}}
+  async Task DetectModeScenes(List<string> names){gameScene=null;desktopScene=null;foreach(string n in names){if(n==StrictPrivacy.CoverScene)continue;var items=await Items(n);if(desktopScene==null&&Has(items,"monitor_capture"))desktopScene=n;else if(gameScene==null&&items.Any(i=>GameSession.IsGameSource(Json.Obj(i)))&&!Has(items,"monitor_capture"))gameScene=n;}}
   async Task SetMode(bool desktop){EnsureReady();string scene=desktop?desktopScene:gameScene;if(scene==null)throw new InvalidOperationException(desktop?"Нет сцены с захватом экрана":"Нет сцены только с захватом игры");if(scene!=currentScene)await engine.Call("SetCurrentProgramScene",Json.D("sceneName",scene));}
   void UpdateMode(){bool game=currentScene!=null&&currentScene==gameScene,desk=currentScene!=null&&currentScene==desktopScene;C<Button>("ModeGameButton").Background=Brush(game?"#27351C":"#1D2227");C<Button>("ModeDesktopButton").Background=Brush(desk?"#27351C":"#1D2227");C<TextBlock>("ModeHint").Text=game?"Записывается только окно игры: Alt+Tab, рабочий стол и другие программы в запись не попадут.":desk?"Записывается весь монитор: после Alt+Tab видно всё, кроме приложений из исключений.":"Сейчас выбрана сцена «"+currentScene+"».";UpdatePrivacyLabel();}
-  void UpdatePrivacyLabel(){var label=C<TextBlock>("PrivacyLabel");string now=privacy.Visible;bool covering=hidden.Count>0||coverOn;if(covering&&now.Length==0)now="весь экран (правило игры)";if(excluded.Count==0&&!hideNotifications&&GamePrivacy()==""){label.Visibility=Visibility.Collapsed;}else{label.Visibility=Visibility.Visible;label.Text=covering?"Сейчас скрыто от записи: "+now+" — в записи только игра":"Исключения: "+string.Join(", ",excluded.OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).Concat(hideNotifications?new[]{PrivacyWatcher.NotificationsLabel}:new string[0]))+(currentScene==desktopScene?"":" · действуют в режиме «Игра и экран»");label.Foreground=Brush(covering?"#F2C46D":"#8E99A4");}string tip=Brand.Name+(covering?" · скрыто: "+now:"");if(tray!=null)tray.Text=tip.Length>63?tip.Substring(0,63):tip;}
+  void UpdatePrivacyLabel(){var label=C<TextBlock>("PrivacyLabel");string now=privacy.Visible;bool covering=hidden.Count>0||coverOn||(desktopScene!=null&&currentScene==desktopScene&&WantHidden());if(covering&&now.Length==0)now=GamePrivacy()=="screen"?"правило игры":"настройки приватности";if(excluded.Count==0&&!hideNotifications&&GamePrivacy()==""){label.Visibility=Visibility.Collapsed;}else{label.Visibility=Visibility.Visible;label.Text=covering?"Захват монитора приостановлен: "+now:"Исключения: "+string.Join(", ",excluded.OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).Concat(hideNotifications?new[]{PrivacyWatcher.NotificationsLabel}:new string[0]))+(currentScene==desktopScene?"":" · действуют в режиме «Игра и экран»");label.Foreground=Brush(covering?"#F2C46D":"#8E99A4");}string tip=Brand.Name+(covering?" · скрыто: "+now:"");if(tray!=null)tray.Text=tip.Length>63?tip.Substring(0,63):tip;}
   void ExclusionsChanged(){SavePrefs();privacy.SetExcluded(excluded);privacy.Enabled=engine.Connected&&(excluded.Count>0||hideNotifications);privacy.Kick();RenderExcluded();FillApps();UpdatePrivacyLabel();ApplyPrivacy();}
   void RenderExcluded(){Run(RenderPrivacyWarnings);var list=C<StackPanel>("ExcludedList");list.Children.Clear();if(excluded.Count==0){list.Children.Add(new TextBlock{Text="Список пуст",Foreground=Brush("#7F8A96"),FontSize=12,Margin=new Thickness(0,0,0,4)});return;}
    foreach(string name in excluded.OrderBy(x=>x,StringComparer.OrdinalIgnoreCase)){var row=new Grid{Margin=new Thickness(0,0,0,6)};row.ColumnDefinitions.Add(new ColumnDefinition());row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});row.Children.Add(new TextBlock{Text=name+".exe",FontSize=13,Foreground=Brush("#E6EBDD"),VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis});var remove=new Button{Content="Убрать",Padding=new Thickness(10,5,10,5),FontSize=11,ToolTip="Снова записывать "+name+".exe"};Grid.SetColumn(remove,1);string n=name;remove.Click+=(s,e)=>{excluded.Remove(n);ExclusionsChanged();};row.Children.Add(remove);list.Children.Add(row);}}
@@ -274,17 +279,64 @@ namespace ReplayOverlay {
    var current=box.SelectedItem as ComboBoxItem;string keep=current==null?null:Convert.ToString(current.Tag);box.Items.Clear();
    foreach(var app in PrivacyWatcher.RunningApps()){if(skip.Contains(app.Key))continue;string title=app.Value.Length>28?app.Value.Substring(0,27)+"…":app.Value;var item=new ComboBoxItem{Content=app.Key+".exe — "+title,Tag=app.Key,ToolTip=app.Value};box.Items.Add(item);if(app.Key==keep)box.SelectedItem=item;}
    if(box.SelectedItem==null&&box.Items.Count>0)box.SelectedIndex=0;}
-  // Пока окно исключённого приложения видно, захват монитора в текущей сцене выключается; затем включается обратно.
-  async void ApplyPrivacy(){if(privacyRunning){privacyAgain=true;return;}privacyRunning=true;try{do{privacyAgain=false;await SyncPrivacy();}while(privacyAgain);}catch(Exception ex){Message("Скрытие приложений: "+ex.Message);}finally{privacyRunning=false;try{UpdatePrivacyLabel();}catch(Exception ex){Log.Write("Подпись приватности: "+ex.Message);}}}
-  async Task SyncPrivacy(){if(!engine.Connected||!correctProfile)return;bool want=WantHidden();bool useCover=strict!=null&&strict.On;bool changed=false;
-   foreach(string key in hidden.ToList()){int cut=key.LastIndexOf('\n');string scene=key.Substring(0,cut);if(want&&scene==currentScene&&!useCover)continue;
-    try{await engine.Call("SetSceneItemEnabled",Json.D("sceneName",scene,"sceneItemId",int.Parse(key.Substring(cut+1)),"sceneItemEnabled",true));}catch(InvalidOperationException){}
-    hidden.Remove(key);changed=true;}
-   if(useCover){await SyncCover(want);if(changed)SavePrefs();return;}
-   if(want&&!string.IsNullOrEmpty(currentScene)){foreach(object raw in await Items(currentScene)){var item=Json.Obj(raw);if(Json.Str(item,"inputKind")!="monitor_capture")continue;int id=Json.Int(item,"sceneItemId");string key=currentScene+"\n"+id;if(hidden.Contains(key))continue;
-    var state=await engine.Call("GetSceneItemEnabled",Json.D("sceneName",currentScene,"sceneItemId",id));if(!Json.Bool(state,"sceneItemEnabled"))continue;
-    hidden.Add(key);changed=true;try{await engine.Call("SetSceneItemEnabled",Json.D("sceneName",currentScene,"sceneItemId",id,"sceneItemEnabled",false));}catch{hidden.Remove(key);throw;}}}
-   if(changed)SavePrefs();}
+  // Запись и буфер могут дождаться той же проверки, которую запускают события окон.
+  Task ReconcilePrivacy(){
+   privacyAgain=true;
+   if(privacySync==null||privacySync.IsCompleted)privacySync=SyncPrivacyUntilCurrent();
+   return privacySync;
+  }
+  async Task SyncPrivacyUntilCurrent(){
+   do{privacyAgain=false;await SyncPrivacy();}while(privacyAgain);
+   UpdatePrivacyLabel();
+  }
+  async void ApplyPrivacy(){
+   try{await ReconcilePrivacy();}
+   catch(Exception ex){Log.Write("Скрытие приложений: "+ex.Message);Message("Скрытие приложений: "+ex.Message);}
+  }
+  async Task SyncPrivacy(){
+   if(!engine.Connected||!correctProfile)return;
+   string scene=currentScene;
+   bool want=WantHidden(),useCover=strict!=null&&strict.On;
+   if(useCover)await SyncCover(want);
+   bool changed=false;
+   foreach(string key in hidden.ToList()){
+    int cut=key.LastIndexOf('\n');string itemScene=key.Substring(0,cut);
+    if(itemScene==currentScene&&(WantHidden()||coverOn))continue;
+    try{await engine.Call("SetSceneItemEnabled",Json.D("sceneName",itemScene,"sceneItemId",int.Parse(key.Substring(cut+1)),"sceneItemEnabled",true));}catch(InvalidOperationException){}
+    hidden.Remove(key);changed=true;
+   }
+   if(changed)SavePrefs();
+   if(string.IsNullOrEmpty(scene)||scene!=currentScene)return;
+   if(want&&!useCover){
+    foreach(object raw in await Items(scene)){
+     var item=Json.Obj(raw);if(Json.Str(item,"inputKind")!="monitor_capture")continue;
+     int id=Json.Int(item,"sceneItemId");string key=scene+"\n"+id;if(hidden.Contains(key))continue;
+     var state=await engine.Call("GetSceneItemEnabled",Json.D("sceneName",scene,"sceneItemId",id));
+     if(!Json.Bool(state,"sceneItemEnabled"))continue;
+     hidden.Add(key);SavePrefs(); // Запоминаем, кому вернуть захват, ещё до команды движку.
+     await engine.Call("SetSceneItemEnabled",Json.D("sceneName",scene,"sceneItemId",id,"sceneItemEnabled",false));
+    }
+   }else if(!want&&scene==EngineSetup.ScreenScene&&!coverOn){
+    // После сбоя или обновления движок может сохранить выключенный источник без записи в hiddenItems.
+    // Штатный «Экран» управляется Vanta, пользовательские источники оставляем как есть.
+    var screen=(await Items(scene)).Select(Json.Obj).FirstOrDefault(i=>Json.Str(i,"inputKind")=="monitor_capture"&&Json.Str(i,"sourceName")==EngineSetup.ScreenSource);
+    if(screen==null)return;
+    int id=Json.Int(screen,"sceneItemId");
+    var state=await engine.Call("GetSceneItemEnabled",Json.D("sceneName",scene,"sceneItemId",id));
+    if(!Json.Bool(state,"sceneItemEnabled")&&scene==currentScene&&!WantHidden()&&!coverOn){
+     await engine.Call("SetSceneItemEnabled",Json.D("sceneName",scene,"sceneItemId",id,"sceneItemEnabled",true));
+     Log.Write("Восстановлен выключенный источник захвата экрана");
+    }
+   }
+  }
+  bool recordTransition;
+  async Task<bool> ToggleRecording(){
+   EnsureReady();
+   if(recordTransition)throw new InvalidOperationException("Подождите, пока движок переключит запись");
+   recordTransition=true;
+   try{if(!record){privacy.Kick();await ReconcilePrivacy();}return await engine.ToggleRecord();}
+   finally{recordTransition=false;}
+  }
   void RestoreHiddenNow(){if(!engine.Connected)return;foreach(string key in hidden.ToList()){int cut=key.LastIndexOf('\n');try{if(engine.Call("SetSceneItemEnabled",Json.D("sceneName",key.Substring(0,cut),"sceneItemId",int.Parse(key.Substring(cut+1)),"sceneItemEnabled",true)).Wait(1500))hidden.Remove(key);}catch{}}
    if(strict!=null)foreach(string sc in coverScenesOn.ToList()){try{if(engine.Call("SetSceneItemEnabled",Json.D("sceneName",sc,"sceneItemId",strict.CoverItems[sc],"sceneItemEnabled",false)).Wait(1500))coverScenesOn.Remove(sc);}catch{}}
    SavePrefs();}
@@ -327,19 +379,29 @@ namespace ReplayOverlay {
    catch(Exception ex){Log.Write("Проверка кодировщика: "+ex.Message);}
    finally{engineRestarting=false;}}
   // Сразу после запуска OBS отвечает «ещё не готов» (код 207) — ждём до 20 секунд, не считая это ошибкой.
-  async Task RefreshWhenReady(){for(int i=0;;i++){try{await Refresh();return;}catch(InvalidOperationException ex){if(!ex.Message.EndsWith("(207)")||i>=20||!engine.Connected)throw;}await Task.Delay(1000);}}
+  async Task RefreshWhenReady(){for(int i=0;;i++){try{await Refresh();break;}catch(InvalidOperationException ex){if(!ex.Message.EndsWith("(207)")||i>=20||!engine.Connected)throw;}await Task.Delay(1000);}await RefreshScreenMonitor();}
+  void OnDisplaySettingsChanged(object sender,EventArgs e){Ui(()=>Run(RefreshScreenMonitor));}
+  async Task RefreshScreenMonitor(){
+   if(!engine.Connected||!correctProfile||exitStarting||preview)return;
+   try{if(await engine.SelectPrimaryMonitor())Log.Write("Захват экрана переключён на основной монитор Windows");}
+   catch(Exception ex){Log.Write("Не удалось обновить монитор для захвата: "+ex.Message);}
+  }
   // Запускает OBS свёрнутым в трей, если он ещё не запущен.
-  bool LaunchObsHidden(string reason){engine.Home.PreferredFolder=lastDirectory;return engine.LaunchHidden(keepReplay&&replayWanted,reason);}
+  bool LaunchObsHidden(string reason){engine.Home.PreferredFolder=lastDirectory;return engine.LaunchHidden(false,reason);}
   // Буфер должен работать (его не выключали вручную), а он выключен — включаем.
   async void RestoreReplay(){
    if(!keepReplay||!replayWanted||!engine.Connected||!correctProfile||busy||!replayAvailable||replay)return;
-   try{await engine.StartReplay();Log.Write("Буфер повтора включён автоматически");if(connections>1&&!window.IsVisible)Notify("Мгновенный повтор","Включён снова");}
+   try{await ReconcilePrivacy();if(await engine.ReplayActive()==false){await engine.StartReplay();Log.Write("Буфер повтора включён автоматически");if(connections>1&&!window.IsVisible)Notify("Мгновенный повтор","Включён снова");}}
    catch(Exception ex){Log.Write("Не удалось включить буфер: "+ex.Message);}}
   // Раз в 10 с: пропуски кадров, место на диске, отвечает ли OBS. Сводка в журнал — раз в 5 минут.
   readonly SkipLedger skips=new SkipLedger();readonly HashSet<string> engineWindowsSeen=new HashSet<string>();
   async void PollStats(){
    if(!engine.Connected)return;
-   try{var cur=await engine.Stats();
+   try{
+    // Убираем значок своей копии при подключении и после того, как Explorer создаст его заново.
+    engine.RemoveTrayIcon();
+    CheckCaptureFrame();
+    var cur=await engine.Stats();
     if(statsTimeouts>=2)Log.Write("Движок записи снова отвечает");statsTimeouts=0;
     var now=DateTime.Now;bool quiet=skips.Quiet(now);skips.Add(lastStats,cur,now);
     if(diagnostics&&!quiet)foreach(var p in Health.Problems(lastStats,cur))Warn(p.Key,p.Value); // при запуске и закрытии игры пропуски ожидаемы
@@ -348,6 +410,32 @@ namespace ReplayOverlay {
     foreach(string t in engine.VisibleWindows())if(engineWindowsSeen.Add(t)){Log.Write("Движок записи показал окно: «"+t+"»");Warn("engine-window","Движок записи показал окно «"+t+"». Если оно появилось само — пришлите его снимок: по тексту найдём причину.");}}
    catch(TimeoutException){statsTimeouts++;Log.Write("Движок записи не ответил на запрос статистики ("+statsTimeouts+")");if(statsTimeouts==2)Warn("hang",HangText);}
    catch(Exception){}}
+  bool checkingFrame;
+  int blankFrames;
+  async void CheckCaptureFrame(){
+   var game=gamesWatch.Current;
+   if(checkingFrame)return;
+   if(game==null||gameScene==null||currentScene!=gameScene||gameBusy||coverOn||Native.GetForegroundWindow()!=game.Hwnd){
+    blankFrames=0;
+    return;
+   }
+   checkingFrame=true;
+   try{
+    var result=await engine.Call("GetSourceScreenshot",Json.D("sourceName",gameScene,"imageFormat","png","imageWidth",96,"imageHeight",54));
+    if(game!=gamesWatch.Current||currentScene!=gameScene||coverOn)return;
+    string data=Json.Str(result,"imageData");
+    byte[] bytes=Convert.FromBase64String(data.Substring(data.IndexOf(',')+1));
+    using(var stream=new MemoryStream(bytes))
+    using(var frame=new System.Drawing.Bitmap(stream)){
+     for(int y=0;y<frame.Height;y++)for(int x=0;x<frame.Width;x++){
+      var pixel=frame.GetPixel(x,y);
+      if(pixel.A>0&&(pixel.R>10||pixel.G>10||pixel.B>10)){blankFrames=0;return;}
+     }
+    }
+    if(++blankFrames>=2)Warn("blank-game","В записи нет изображения игры. Переключите игру в оконный режим без рамки или выберите «Игра и экран» для записи всего монитора.");
+   }catch(Exception ex){Log.Write("Проверка изображения: "+ex.Message);}
+   finally{checkingFrame=false;}
+  }
   // Предупреждение: в журнал, в строку меню и уведомлением (не попадает в запись). Один вид — не чаще раза в 5 минут.
   void Warn(string key,string text){DateTime last;if(warned.TryGetValue(key,out last)&&(DateTime.Now-last).TotalMinutes<5)return;warned[key]=DateTime.Now;Log.Write("Предупреждение: "+text);Message(text);Notify("Внимание",text,ToastKind.Warn);}
   // ——— Игры ———
@@ -389,7 +477,7 @@ namespace ReplayOverlay {
   // Сцену с заставкой во время трансляции не трогаем: там её выбрали намеренно.
   async void OnGameStarted(GameInfo g){
    UpdateGameLabel();ApplyPrivacy();if(appliedPid!=g.Pid)skips.Mark(DateTime.Now);if(appliedPid!=g.Pid)Log.Write("Найдена игра: "+g.FileName+" ("+g.Reason+")");
-   if(!engine.Connected||!correctProfile||gameBusy||gameSession==null)return;gameBusy=true;
+   if(!engine.Connected||!correctProfile||gameBusy||gameSession==null)return;gameBusy=true;blankFrames=0;
    try{
     foreach(string line in await gameSession.Capture(g,!noCursor.Contains(g.Exe)))Log.Write(line);
     foreach(string line in await gameSession.FitToCanvas())Log.Write(line);
@@ -585,8 +673,7 @@ namespace ReplayOverlay {
     if(!revealTimer.IsEnabled){revealTimer.Interval=TimeSpan.FromMilliseconds(Math.Max(100,strict.AppliedDelay)+150);revealTimer.Start();}}}
   async void RevealNow(){
    if(WantHidden())return; // окно снова на экране — шторку оставляем
-   try{foreach(string sc in coverScenesOn.ToList()){await strict.SetCover(sc,false);coverScenesOn.Remove(sc);}}catch(Exception ex){Log.Write("Шторка: "+ex.Message);}
-   UpdatePrivacyLabel();}
+   try{foreach(string sc in coverScenesOn.ToList()){await strict.SetCover(sc,false);coverScenesOn.Remove(sc);}await ReconcilePrivacy();}catch(Exception ex){Log.Write("Шторка: "+ex.Message);}}
   // Предупреждения, когда скрыть технически нельзя: окно захвачено напрямую, экран во вложенной сцене, оверлеи в захвате игры и т. п.
   async Task RenderPrivacyWarnings(){
    var box=C<TextBlock>("PrivacyWarnings");if(!engine.Connected||string.IsNullOrEmpty(currentScene)){box.Visibility=Visibility.Collapsed;return;}
@@ -616,7 +703,8 @@ namespace ReplayOverlay {
   bool exitStarting;
   public void Exit(){if(exiting||exitStarting)return;exitStarting=true;Log.Write("Меню закрыто");
    foreach(var step in new KeyValuePair<string,Action>[]{
-    new KeyValuePair<string,Action>("таймеры",()=>{cleanupTimer.Stop();statsTimer.Stop();sessionTimer.Stop();indicatorTimer.Stop();clock.Stop();}),
+    new KeyValuePair<string,Action>("дисплей",()=>{if(!preview)Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=OnDisplaySettingsChanged;}),
+    new KeyValuePair<string,Action>("таймеры",()=>{cleanupTimer.Stop();statsTimer.Stop();sessionTimer.Stop();indicatorTimer.Stop();clock.Stop();updateTimer.Stop();}),
     new KeyValuePair<string,Action>("индикатор",()=>{if(indicator!=null)indicator.Dispose();}),
     new KeyValuePair<string,Action>("клипы",()=>{if(clipLoader!=null)clipLoader.Dispose();if(trimCancel!=null)trimCancel.Cancel();ClosePlayer();}),
     new KeyValuePair<string,Action>("игры",()=>gamesWatch.Dispose()),

@@ -29,8 +29,18 @@ try {
  $common = "$ov\ObsConfig.cs", "$ov\ObsClient.cs"
  $vb = "/reference:$fw\Microsoft.VisualBasic.dll"
  Compile "$bin\Vanta.exe" winexe (@("/win32manifest:$ov\app.manifest", '/win32icon:assets\icon.ico', "/resource:$ov\Overlay.xaml,Overlay.xaml", $vb) + $sys + $wpf) `
-  (@("$ov\AssemblyInfo.cs") + $common + @("$ov\Privacy.cs", "$ov\Hotkeys.cs", "$ov\Diagnostics.cs", "$ov\Engine.cs", "$ov\EngineSetup.cs", "$ov\EngineTasks.cs", "$ov\QuietMode.cs", "$ov\Games.cs", "$ov\Audio.cs", "$ov\Clips.cs", "$ov\Indicator.cs", "$ov\Chrome.cs", "$ov\Encoders.cs", "$ov\Storage.cs", "$ov\Viewer.cs", "$ov\Picker.cs", "$ov\Gallery.cs", "$ov\Shell.cs", "$ov\VideoSettings.cs", "$ov\SystemSettings.cs", "$ov\Program.cs"))
- Compile "$bin\Vanta-Setup.exe" winexe (@('/win32manifest:src\Setup\setup.manifest', '/win32icon:assets\icon.ico', '/resource:src\Setup\Setup.xaml,Setup.xaml', '/resource:assets\icon.png,icon.png', "/resource:$bin\Vanta.exe,payload.Vanta.exe") + $sys + $wpf) `
+  (@("$ov\AssemblyInfo.cs") + $common + @("$ov\Privacy.cs", "$ov\Hotkeys.cs", "$ov\Diagnostics.cs", "$ov\Engine.cs", "$ov\EngineSetup.cs", "$ov\EngineTasks.cs", "$ov\QuietMode.cs", "$ov\Games.cs", "$ov\Audio.cs", "$ov\Clips.cs", "$ov\Indicator.cs", "$ov\Chrome.cs", "$ov\Encoders.cs", "$ov\Storage.cs", "$ov\Viewer.cs", "$ov\Picker.cs", "$ov\Gallery.cs", "$ov\Shell.cs", "$ov\VideoSettings.cs", "$ov\SystemSettings.cs", "$ov\Updates.cs", "$ov\Program.cs"))
+ # Cache verified upstream archives for repeatable offline installations.
+ function Get-VantaArchive([string]$file, [string]$url, [string]$sha) {
+  if (-not (Test-Path -LiteralPath $file) -or (Get-FileHash -LiteralPath $file).Hash -ne $sha) {
+   & curl.exe -fsSL --retry 3 -o "$file.part" $url
+   if ($LASTEXITCODE -or (Get-FileHash -LiteralPath "$file.part").Hash -ne $sha) { throw "Invalid package: $file" }
+   Move-Item -LiteralPath "$file.part" -Destination $file -Force
+  }
+ }
+ Get-VantaArchive "$bin\obs-32.2.2.zip" 'https://github.com/obsproject/obs-studio/releases/download/32.2.2/OBS-Studio-32.2.2-Windows-x64.zip' '4d6e40e3ab155f56b30de517380566a206d74b63cdf5ad49aa596924768f97e1'
+ Get-VantaArchive "$bin\ffmpeg-essentials.zip" 'https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-essentials_build.zip' 'e2aaeaa0fdbc397d4794828086424d4aaa2102cef1fb6874f6ffd29c0b88b673'
+ Compile "$bin\Vanta-Setup.exe" winexe (@("/resource:$bin\obs-32.2.2.zip,payload.engine.zip", "/resource:$bin\ffmpeg-essentials.zip,payload.media.zip", '/win32manifest:src\Setup\setup.manifest', '/win32icon:assets\icon.ico', '/resource:src\Setup\Setup.xaml,Setup.xaml', '/resource:assets\icon.png,icon.png', "/resource:$bin\Vanta.exe,payload.Vanta.exe") + $sys + $wpf) `
   (@('src\Setup\AssemblyInfo.cs', 'src\Setup\Setup.cs') + $common)
 
  Compile "$bin\AvSyncCheck.exe" exe @("/reference:$fw\System.Windows.Forms.dll", "/reference:$fw\System.Drawing.dll", "/reference:$fw\System.Core.dll") @('tools\AvSyncCheck.cs')
@@ -56,6 +66,8 @@ try {
   Copy-Item "$bin\Vanta.exe" "$bin\tests\" -Force
   Compile "$bin\tests\EngineTest.exe" exe (@("/reference:$bin\Vanta.exe") + $sys + $wpf) @('tests\EngineTest.cs')
   & "$bin\tests\EngineTest.exe"; if ($LASTEXITCODE) { throw 'EngineTest failed' }
+  Compile "$bin\tests\UpdatesTest.exe" exe (@("/reference:$bin\Vanta.exe") + $sys + $wpf) @('tests\UpdatesTest.cs')
+  & "$bin\tests\UpdatesTest.exe" "$bin\Vanta-Setup.exe"; if ($LASTEXITCODE) { throw 'UpdatesTest failed' }
   & powershell -NoProfile -ExecutionPolicy Bypass -File 'tests\SetupTest.ps1' -Setup "$bin\Vanta-Setup.exe"; if ($LASTEXITCODE) { throw 'SetupTest failed' }
   if ($Desktop) {
    Compile "$bin\tests\PrivacyTest.exe" exe @("/reference:$fw\System.Windows.Forms.dll", "/reference:$fw\System.Drawing.dll", "/reference:$fw\WPF\WindowsBase.dll", "/reference:$fw\System.Web.Extensions.dll", "/reference:$fw\System.Core.dll") @('tests\PrivacyTest.cs', "$ov\Privacy.cs", "$ov\ObsClient.cs", "$ov\ObsConfig.cs")

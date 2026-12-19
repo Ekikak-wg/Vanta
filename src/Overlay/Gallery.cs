@@ -29,7 +29,7 @@ namespace ReplayOverlay {
 
   string ClipsDir{get{return directory.Length>0?directory:lastDirectory;}}
   bool ClipsOpen{get{return C<StackPanel>("ClipsPage").Visibility==Visibility.Visible;}}
-  MediaElement Player{get{return C<MediaElement>("Player");}}
+  VideoPreview Player;
   static readonly CultureInfo Ru=CultureInfo.GetCultureInfo("ru-RU");
 
   void OpenClips(){ShowPage("clips");Run(LoadClips);}
@@ -41,11 +41,11 @@ namespace ReplayOverlay {
    C<Button>("ClipsFolderButton").Click+=(s,e)=>Run(OpenClipsFolder);
    C<Button>("MoreClipsButton").Click+=(s,e)=>{clipsShown+=ClipsPageSize;RenderClips();};
    foreach(var f in new[]{new[]{"FilterAll","all"},new[]{"FilterRecords","record"},new[]{"FilterReplays","replay"},new[]{"FilterShots","shot"}}){string tag=f[1];C<RadioButton>(f[0]).Click+=(s,e)=>{clipFilter=tag;clipsShown=ClipsPageSize;ApplyClipFilter();RenderClips();};}
+   Player=new VideoPreview(C<Image>("Player"),640,360);
+   Player.Status+=text=>C<TextBlock>("PlayerMessage").Text=text;
    var player=Player;player.IsMuted=!previewSound;
    // Длительность — из Windows/ffprobe: проигрыватель у некоторых MP4 занижает её (4,0 с вместо 4,5 с у отрезка из ffmpeg).
-   player.MediaOpened+=(s,e)=>{if(selectedClip==null)return;double d=selectedClip.Seconds>0?selectedClip.Seconds:player.NaturalDuration.HasTimeSpan?player.NaturalDuration.TimeSpan.TotalSeconds:-1;SetClipLength(d);C<TextBlock>("PlayerMessage").Text="";};
-   player.MediaEnded+=(s,e)=>{playing=false;player.Pause();UpdatePlayButton();};
-   player.MediaFailed+=(s,e)=>{playing=false;UpdatePlayButton();C<TextBlock>("PlayerMessage").Text="Здесь этот файл не воспроизводится (нет кодека в Windows). Откройте его в плеере — обрезка и остальное работают.";if(selectedClip!=null)SetClipLength(selectedClip.Seconds);};
+   player.MediaEnded+=()=>{playing=false;playTimer.Stop();UpdatePlayButton();};
    C<Button>("PlayButton").Click+=(s,e)=>TogglePlay();
    C<Button>("SoundButton").Click+=(s,e)=>{previewSound=!previewSound;player.IsMuted=!previewSound;UpdateSoundButton();SavePrefs();};
    var slider=C<Slider>("PlaySlider");slider.ValueChanged+=(s,e)=>{if(!syncing&&clipLength>0)player.Position=TimeSpan.FromSeconds(e.NewValue);UpdatePlayTime();};
@@ -55,7 +55,7 @@ namespace ReplayOverlay {
     th.DragDelta+=(s,e)=>{double w=C<Canvas>("TrimHandles").ActualWidth;if(clipLength<=0||w<=0)return;
      double t=Math.Max(0,Math.Min(clipLength,(st?trimStart:trimEnd)+e.HorizontalChange/w*clipLength));
      if(st)trimStart=Math.Max(0,Math.Min(t,trimEnd-0.5));else trimEnd=Math.Min(clipLength,Math.Max(t,trimStart+0.5));
-     if(Player.Source!=null){PausePlayer();double at=st?trimStart:trimEnd;Player.Position=TimeSpan.FromSeconds(at);syncing=true;C<Slider>("PlaySlider").Value=Math.Min(C<Slider>("PlaySlider").Maximum,at);syncing=false;UpdatePlayTime();}
+     if(Player.Loaded){PausePlayer();double at=st?trimStart:trimEnd;Player.Position=TimeSpan.FromSeconds(at);syncing=true;C<Slider>("PlaySlider").Value=Math.Min(C<Slider>("PlaySlider").Maximum,at);syncing=false;UpdatePlayTime();}
      RenderTrim();};}
    C<Canvas>("TrimHandles").SizeChanged+=(s,e)=>RenderTrim();
    C<Canvas>("TrimBar").SizeChanged+=(s,e)=>RenderTrim();
@@ -157,7 +157,7 @@ namespace ReplayOverlay {
   void OpenViewer(ClipFile c){
    if(!File.Exists(c.Path)){Message("Файла уже нет");return;}
    double pos=selectedClip!=null&&selectedClip.Path==c.Path&&!c.IsImage?PlayPosition:0;PausePlayer();
-   try{var v=new MediaViewer(window,c.Path,c.IsImage,pos,previewVolume,!previewSound,preview);dialogOpen=true;
+   try{var v=new MediaViewer(window,c.Path,c.IsImage,pos,previewVolume,!previewSound,preview,FindFfmpeg());dialogOpen=true;
     v.Closed+=(p,vol)=>{dialogOpen=false;previewVolume=vol;C<Slider>("VolumeSlider").Value=vol;window.Activate();if(!c.IsImage&&selectedClip!=null&&selectedClip.Path==c.Path&&p>0){Player.Position=TimeSpan.FromSeconds(p);syncing=true;C<Slider>("PlaySlider").Value=Math.Min(C<Slider>("PlaySlider").Maximum,p);syncing=false;UpdatePlayTime();}};
     v.Show();}
    catch(Exception ex){dialogOpen=false;Message("Не открыть: "+ex.Message);}}
@@ -169,7 +169,7 @@ namespace ReplayOverlay {
    TextBlock bd;if(clipBadges.TryGetValue(c.Path,out bd))bd.Text=c.IsImage?(c.Width>0?c.Width+"×"+c.Height:"PNG"):c.Seconds>=0?ClipLibrary.Time(c.Seconds):"";
    // Точная длительность пришла позже проигрывателя: заменяем, если отрезок ещё не меняли.
    bool untouched=trimStart<=0&&Math.Abs(trimEnd-clipLength)<0.001;
-   if(selectedClip!=null&&selectedClip.Path==c.Path&&c.Seconds>0&&Math.Abs(clipLength-c.Seconds)>0.05&&untouched&&C<TextBlock>("PlayerMessage").Text!="Загрузка…")SetClipLength(c.Seconds);}
+   if(selectedClip!=null&&selectedClip.Path==c.Path&&c.Seconds>0&&Math.Abs(clipLength-c.Seconds)>0.05&&untouched)SetClipLength(c.Seconds);}
   void HighlightSelected(){foreach(var kv in clipRows){bool on=selectedClip!=null&&kv.Key==selectedClip.Path;kv.Value.Background=Brush(on?"#1A2E22":gridView?"#1A1D23":"#1D2227");kv.Value.BorderBrush=Brush(on?"#00D46A":"#59343A43");kv.Value.BorderThickness=new Thickness(1);}}
 
   void SelectClip(ClipFile c){
@@ -183,21 +183,29 @@ namespace ReplayOverlay {
    C<FrameworkElement>("FfmpegPanel").Visibility=FindFfmpeg()==null?Visibility.Visible:Visibility.Collapsed;
    var msg=C<TextBlock>("PlayerMessage");
    if(busyFile){msg.Text="Файл ещё пишется — дождитесь конца записи.";SetClipLength(c.Seconds);}
-   else{msg.Text="Загрузка…";var player=Player;player.IsMuted=!previewSound;player.Source=new Uri(c.Path);player.Pause();} // Pause открывает файл и показывает первый кадр
+   else{
+    msg.Text="Загрузка…";Player.IsMuted=!previewSound;
+    SetClipLength(c.Seconds);
+    Player.Open(c.Path,FindFfmpeg(),c.Seconds,0,false);
+   }
    UpdatePlayButton();RenderTrim();C<ScrollViewer>("PageScroll").ScrollToTop();}
   void CloseDetail(){ClosePlayer();selectedClip=null;C<StackPanel>("ClipDetail").Visibility=Visibility.Collapsed;HighlightSelected();}
   void SetClipLength(double seconds){clipLength=Math.Max(0,seconds);trimStart=0;trimEnd=clipLength;syncing=true;var sl=C<Slider>("PlaySlider");sl.Maximum=Math.Max(0.1,clipLength);sl.Value=0;syncing=false;UpdatePlayTime();RenderTrim();}
 
-  void ClosePlayer(){var sv=C<Image>("ShotView");if(sv!=null)sv.Source=null;if(playTimer!=null)playTimer.Stop();playing=false;var p=Player;try{p.Stop();p.Close();p.Source=null;}catch(Exception){}UpdatePlayButton();}
+  void ClosePlayer(){
+   var sv=C<Image>("ShotView");if(sv!=null)sv.Source=null;
+   if(playTimer!=null)playTimer.Stop();
+   playing=false;if(Player!=null)Player.Close();UpdatePlayButton();
+  }
   void PausePlayer(){if(!playing)return;Player.Pause();playing=false;playTimer.Stop();UpdatePlayButton();}
-  void TogglePlay(){if(selectedClip==null||Player.Source==null)return;
+  void TogglePlay(){if(selectedClip==null||!Player.Loaded)return;
    if(playing){PausePlayer();return;}
    if(clipLength>0&&Player.Position.TotalSeconds>=clipLength-0.05)Player.Position=TimeSpan.Zero;
    Player.Play();playing=true;playTimer.Start();UpdatePlayButton();}
   void UpdatePlayButton(){C<Button>("PlayButton").Content=playing?"❚❚":"▶";}
   void UpdateSoundButton(){var b=C<Button>("SoundButton");b.Content=previewSound?"Звук вкл":"Звук выкл";b.ToolTip=previewSound?"Звук предпросмотра слышен и попадёт в запись, если пишется звук компьютера (картинка — нет)":"Включить звук предпросмотра. Он попадёт в запись, если пишется звук компьютера";}
   void SyncSlider(){if(!playing)return;syncing=true;C<Slider>("PlaySlider").Value=Math.Min(C<Slider>("PlaySlider").Maximum,Player.Position.TotalSeconds);syncing=false;UpdatePlayTime();}
-  double PlayPosition{get{return Player.Source!=null&&Player.NaturalDuration.HasTimeSpan?Player.Position.TotalSeconds:C<Slider>("PlaySlider").Value;}}
+  double PlayPosition{get{return playing?Player.Position.TotalSeconds:C<Slider>("PlaySlider").Value;}}
   void UpdatePlayTime(){C<TextBlock>("PlayTime").Text=ClipLibrary.Time(C<Slider>("PlaySlider").Value,true)+" / "+ClipLibrary.Time(clipLength>0?clipLength:-1);}
 
   void SetTrim(bool start){
@@ -225,7 +233,7 @@ namespace ReplayOverlay {
   string[] trackNamesNow=new string[6];
   // Каждая звуковая дорожка — в свой файл M4A в папке «<клип> — дорожки» рядом. Номер и название дорожки — из OBS.
   async Task SplitClipTracks(ClipFile c){
-   EnsureClipExists(c);string ff=FindFfmpeg();if(ff==null)throw new InvalidOperationException("Нужен ffmpeg: winget install Gyan.FFmpeg");
+   EnsureClipExists(c);string ff=FindFfmpeg();if(ff==null)throw new InvalidOperationException("Запустите установщик Vanta для восстановления обработки клипов");
    var codecs=await Task.Run(()=>Ffmpeg.AudioCodecs(Ffmpeg.Probe(ff),c.Path));
    if(codecs.Count==0)throw new InvalidOperationException("Звуковых дорожек не найдено (или нет ffprobe рядом с ffmpeg)");
    if(codecs.Count==1){Message("В файле одна звуковая дорожка — разделять нечего");return;}
@@ -244,7 +252,7 @@ namespace ReplayOverlay {
   async Task TrimClip(){
    if(trimBusy){if(trimCancel!=null)trimCancel.Cancel();return;}
    var c=SelectedOrThrow();EnsureClipExists(c);string ff=FindFfmpeg();
-   if(ff==null){C<FrameworkElement>("FfmpegPanel").Visibility=Visibility.Visible;throw new InvalidOperationException("Для обрезки нужен ffmpeg — см. подсказку ниже");}
+   if(ff==null){C<FrameworkElement>("FfmpegPanel").Visibility=Visibility.Visible;throw new InvalidOperationException("Компоненты обрезки недоступны");}
    if(clipLength<=0)throw new InvalidOperationException("Длительность клипа неизвестна");
    if(trimEnd-trimStart<0.5)throw new InvalidOperationException("Отрезок короче 0,5 с");
    if(ClipLibrary.InUse(c.Path))throw new InvalidOperationException("Файл ещё пишется");

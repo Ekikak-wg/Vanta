@@ -16,6 +16,22 @@
    <Setter Property="Background" Value="{StaticResource Hover}"/><Setter Property="Foreground" Value="{StaticResource Text}"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="14,9"/><Setter Property="FontSize" Value="13"/><Setter Property="Cursor" Value="Hand"/><Setter Property="HorizontalContentAlignment" Value="Center"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="B" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Opacity" Value="0.82"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="#00D46A"/><Setter TargetName="B" Property="BorderThickness" Value="1"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value="0.38"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style x:Key="RecordAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="{StaticResource Accent}"/>
+   <Setter Property="Foreground" Value="#0D0F13"/>
+   <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Height" Value="44"/>
+   <Setter Property="Padding" Value="14,0"/>
+   <Setter Property="HorizontalContentAlignment" Value="Left"/>
+   <Style.Triggers>
+    <Trigger Property="Tag" Value="Recording">
+     <Setter Property="Background" Value="#351C23"/>
+     <Setter Property="Foreground" Value="{StaticResource Text}"/>
+     <Setter Property="BorderBrush" Value="#F04452"/>
+    </Trigger>
+   </Style.Triggers>
+  </Style>
   <Style x:Key="CardButton" TargetType="Button">
    <Setter Property="Foreground" Value="{StaticResource Text}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,0,10"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="B" Background="#1A1D23" BorderBrush="#59343A43" BorderThickness="1" CornerRadius="12" Padding="14,12"><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#252A32"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="B" Property="BorderBrush" Value="#00D46A"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value="0.45"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
@@ -73,7 +89,37 @@
   </Style>
   <Style TargetType="ScrollBar"><Setter Property="Width" Value="6"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar"><Grid Background="Transparent"><Track x:Name="PART_Track" IsDirectionReversed="True"><Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False"/></Track.DecreaseRepeatButton><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="#3A414B" CornerRadius="3" Margin="1"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb><Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False"/></Track.IncreaseRepeatButton></Track></Grid></ControlTemplate></Setter.Value></Setter></Style>
   <Style TargetType="TextBox"><Setter Property="Height" Value="34"/><Setter Property="Padding" Value="9,6"/><Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="#F5F6F7"/><Setter Property="Background" Value="#1F2329"/><Setter Property="BorderBrush" Value="#343A43"/><Setter Property="CaretBrush" Value="#F5F6F7"/><Setter Property="Margin" Value="0,6,0,0"/></Style>
-  <Style TargetType="CheckBox"><Setter Property="Foreground" Value="#E6E8EB"/><Setter Property="FontSize" Value="13"/><Setter Property="Margin" Value="0,0,0,10"/><Setter Property="Cursor" Value="Hand"/><Setter Property="ContentTemplate"><Setter.Value><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate></Setter.Value></Setter></Style>
+  <Style TargetType="CheckBox">
+   <Setter Property="Foreground" Value="#E6E8EB"/><Setter Property="FontSize" Value="13"/><Setter Property="Margin" Value="0,0,0,10"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="ContentTemplate"><Setter.Value><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate></Setter.Value></Setter>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+    <Grid x:Name="HitArea" Background="Transparent">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+     <Border x:Name="Box" Width="16" Height="16" VerticalAlignment="Top" Margin="0,1,8,0" CornerRadius="4" Background="#1F2329" BorderBrush="#5A636F" BorderThickness="1">
+      <Grid>
+       <Path x:Name="CheckMark" Data="M 0,4 L 3,7 L 8,1" Stroke="#0D0F13" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+       <Border x:Name="MixedMark" Width="8" Height="2" CornerRadius="1" Background="#0D0F13" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+      </Grid>
+     </Border>
+     <ContentPresenter Grid.Column="1" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+    </Grid>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
+     <Trigger Property="IsChecked" Value="True">
+      <Setter TargetName="Box" Property="Background" Value="{StaticResource Accent}"/>
+      <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Accent}"/>
+      <Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/>
+     </Trigger>
+     <Trigger Property="IsChecked" Value="{x:Null}">
+      <Setter TargetName="Box" Property="Background" Value="{StaticResource Accent}"/>
+      <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Accent}"/>
+      <Setter TargetName="MixedMark" Property="Visibility" Value="Visible"/>
+     </Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Text}"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="HitArea" Property="Opacity" Value="0.45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="TrackToggle" TargetType="ToggleButton"><Setter Property="Width" Value="28"/><Setter Property="Height" Value="26"/><Setter Property="Margin" Value="0,0,4,0"/><Setter Property="Foreground" Value="#C4CCD4"/><Setter Property="FontSize" Value="12"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToggleButton"><Border x:Name="B" Background="#1F2329" CornerRadius="6" BorderBrush="#343A43" BorderThickness="1"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="B" Property="Background" Value="#1F00D46A"/><Setter TargetName="B" Property="BorderBrush" Value="#00D46A"/><Setter Property="Foreground" Value="#F5F6F7"/></Trigger><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Opacity" Value="0.85"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
   <Style TargetType="ContextMenu"><Setter Property="Foreground" Value="#E6E8EB"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu"><Border Background="#1A1D23" BorderBrush="#343A43" BorderThickness="1" CornerRadius="8" Padding="4"><StackPanel IsItemsHost="True"/></Border></ControlTemplate></Setter.Value></Setter></Style>
   <Style TargetType="MenuItem"><Setter Property="Foreground" Value="#E6E8EB"/><Setter Property="FontSize" Value="13"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem"><Border x:Name="B" Background="Transparent" CornerRadius="6" Padding="12,7"><ContentPresenter ContentSource="Header"/></Border><ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="B" Property="Background" Value="#252A32"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
@@ -133,17 +179,13 @@
 
     <StackPanel x:Name="RecordPage">
      <TextBlock Text="Запись" Style="{StaticResource Title}"/>
-     <Button x:Name="RecordButton" Style="{StaticResource CardButton}" ToolTip="Начать / остановить запись">
-      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-       <TextBlock Text="&#xE7C8;" Style="{StaticResource Glyph}" VerticalAlignment="Top" Margin="0,2,0,0"/>
-       <StackPanel Grid.Column="1">
-        <TextBlock x:Name="RecordTitle" Text="Запись видео" FontSize="15" FontWeight="SemiBold"/>
-        <TextBlock Text="Записывает игру или экран до ручной остановки" Style="{StaticResource Label}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-        <StackPanel x:Name="RecordTimer" Orientation="Horizontal" Margin="0,8,0,0" Visibility="Collapsed"><Ellipse x:Name="RecordDot" Width="8" Height="8" Fill="#F04452" Margin="0,0,7,0" VerticalAlignment="Center"/><TextBlock x:Name="RecordState" Text="00:00:00" FontSize="13" Foreground="#F04452" FontWeight="SemiBold"/></StackPanel>
-       </StackPanel>
-       <ToggleButton x:Name="RecordSwitch" Grid.Column="2" Style="{StaticResource Switch}" IsHitTestVisible="False" Focusable="False"/>
-      </Grid>
-     </Button>
+     <StackPanel Margin="0,0,0,10">
+      <Button x:Name="RecordButton" Style="{StaticResource RecordAction}" Content="Начать запись" FontSize="15" FontWeight="SemiBold"/>
+      <StackPanel x:Name="RecordTimer" Orientation="Horizontal" Margin="1,8,0,0" Visibility="Collapsed">
+       <Ellipse x:Name="RecordDot" Width="8" Height="8" Fill="#F04452" Margin="0,0,7,0" VerticalAlignment="Center"/>
+       <TextBlock x:Name="RecordState" Text="00:00:00" FontSize="13" Foreground="#F04452" FontWeight="SemiBold"/>
+      </StackPanel>
+     </StackPanel>
      <Border Style="{StaticResource Card}">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
        <TextBlock Text="Начать / остановить запись" FontSize="13" VerticalAlignment="Center"/>
@@ -326,7 +368,7 @@
      <StackPanel x:Name="ClipDetail" Visibility="Collapsed" Margin="0,0,0,14">
       <TextBlock x:Name="ClipTitle" Text="" FontSize="13" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
       <Border Background="#000000" Height="230" CornerRadius="10" ClipToBounds="True">
-       <Grid><MediaElement x:Name="Player" LoadedBehavior="Manual" UnloadedBehavior="Close" ScrubbingEnabled="True" Stretch="Uniform"/>
+       <Grid><Image x:Name="Player" Stretch="Uniform"/>
         <Image x:Name="ShotView" Stretch="Uniform" Visibility="Collapsed"/>
         <TextBlock x:Name="PlayerMessage" Text="" Foreground="#C4CCD4" FontSize="12" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16"/>
         <Button x:Name="FullscreenButton" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Width="32" Height="32" Padding="0" Background="#99000000" ToolTip="Во весь экран (двойной щелчок по клипу)"><TextBlock Text="&#xE740;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Foreground="#F5F6F7"/></Button></Grid>
@@ -367,7 +409,7 @@
        </WrapPanel>
        <TextBlock x:Name="TrimProgress" Text="" FontSize="12" Foreground="#00D46A" Margin="0,6,0,0"/>
        <StackPanel x:Name="FfmpegPanel" Visibility="Collapsed" Margin="0,6,0,0">
-        <TextBlock Text="Для обрезки нужен ffmpeg. Установите его командой «winget install Gyan.FFmpeg» и откройте клип снова — или укажите ffmpeg.exe вручную." Style="{StaticResource Hint}" Foreground="#F2C46D"/>
+        <TextBlock Text="Компоненты обработки клипов повреждены. Запустите установщик Vanta для восстановления." Style="{StaticResource Hint}" Foreground="#F2C46D"/>
         <Button x:Name="FfmpegPickButton" Content="Указать ffmpeg.exe" HorizontalAlignment="Left" Padding="12,7" FontSize="12" Margin="0,6,0,0"/>
        </StackPanel>
       </StackPanel>
@@ -537,6 +579,21 @@
 
      <StackPanel x:Name="SystemSection">
       <TextBlock Text="Система" Style="{StaticResource Section}"/>
+      <Border Style="{StaticResource Card}">
+       <StackPanel>
+        <Grid>
+         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+         <StackPanel Margin="0,0,12,0">
+          <TextBlock Text="Автообновление с GitHub" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <TextBlock x:Name="UpdateVersion" Style="{StaticResource Hint}" Margin="0,3,0,0"/>
+         </StackPanel>
+         <ToggleButton x:Name="AutoUpdateSwitch" Grid.Column="1" Style="{StaticResource Switch}" IsChecked="False" AutomationProperties.Name="Автообновление с GitHub" ToolTip="Проверять и устанавливать обновления автоматически, когда Vanta не занята"/>
+        </Grid>
+        <Button x:Name="UpdateButton" Content="Проверить обновления" HorizontalAlignment="Left" Margin="0,12,0,0" Padding="12,7" FontSize="12"/>
+        <TextBlock x:Name="UpdateStatus" TextWrapping="Wrap" Foreground="#C9CDD3" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+        <TextBox x:Name="UpdateNotes" Height="Auto" MaxHeight="210" Visibility="Collapsed" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Что изменилось в релизе"/>
+       </StackPanel>
+      </Border>
       <Border Style="{StaticResource Card}">
        <StackPanel>
         <CheckBox x:Name="KeepReplayBox" Content="Держать мгновенный повтор включённым" ToolTip="После перезапуска движка записи буфер включится сам. Если выключить его вручную — меню не трогает"/>

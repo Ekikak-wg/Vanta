@@ -90,10 +90,12 @@ namespace ReplayOverlay {
   }
  }
 
- // ffmpeg — для обрезки и миниатюр, если Windows их не даёт. В комплект не входит: ищем установленный.
+ // Сначала проверяем явный выбор пользователя и комплект Vanta.
  public static class Ffmpeg {
   public static string Find(string configured) {
    var places=new List<string>();
+   string bundled=System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ffmpeg.exe");
+   if(File.Exists(bundled)&&Probe(bundled)!=null)return bundled;
    if(!string.IsNullOrEmpty(configured))places.Add(configured);
    places.Add(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ffmpeg.exe"));
    foreach(string dir in (Environment.GetEnvironmentVariable("PATH")??"").Split(';'))if(dir.Trim().Length>0){try{places.Add(System.IO.Path.Combine(dir.Trim().Trim('"'),"ffmpeg.exe"));}catch(ArgumentException){}}

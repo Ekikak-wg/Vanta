@@ -91,11 +91,17 @@ try {
  Check ((Text (Join-Path $cfg 'user.ini')) -eq 'keep-me') 'engine update: engine settings kept'
  Check (-not (Test-Path "$engine.new") -and -not (Test-Path "$engine.old")) 'engine update: no leftover temporary engine folders'
 
+ Check ((Test-Path (Join-Path $install 'ffmpeg.exe')) -and (Test-Path (Join-Path $install 'ffprobe.exe'))) 'media tools installed alongside Vanta'
  # 6. Uninstall removes the menu and the engine.
  Check ((Run @('--uninstall')) -eq 0) 'uninstall: exit code 0'
  Check (-not (Test-Path $install)) 'uninstall: program folder with the engine removed'
  Check (-not (Test-Path (Join-Path $root 'StartMenu\Vanta'))) 'uninstall: Start menu folder removed'
  Check (-not (Test-Path "$reg\Uninstall\Vanta")) 'uninstall: Apps & features entry removed'
+
+ # Check the shipped archives without network access or an external engine path.
+ Check ((Run @()) -eq 0) 'offline install: embedded engine and media tools'
+ Check ((Test-Path (Join-Path $engine 'bin\64bit\obs64.exe')) -and (Test-Path (Join-Path $install 'ffprobe.exe'))) 'offline install: ready for recording and clips'
+ Check ((Run @('--uninstall')) -eq 0) 'offline install: uninstall'
 
  # 7. Fresh install (nothing before) with the engine from a zip.
  Check ((Run (EngineArgs $z1 '99.0.1')) -eq 0) 'fresh install: exit code 0'

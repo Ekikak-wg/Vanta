@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -53,11 +52,10 @@ namespace ReplaySetup {
   public const string Version="32.2.2";
   public const string Url="https://github.com/obsproject/obs-studio/releases/download/32.2.2/OBS-Studio-32.2.2-Windows-x64.zip";
   public const string Sha256="4d6e40e3ab155f56b30de517380566a206d74b63cdf5ad49aa596924768f97e1";
-  public const long Size=187851583;
  }
 
  sealed class Options {
-  public bool Autostart=true,Desktop,Launch=true,GpuPriority,Engine=true;
+  public bool Autostart=true,Desktop,Launch=true,GpuPriority,Engine=true,BackgroundUpdate;
   public string EngineZip;                                       // готовый архив вместо загрузки (без сети)
   public string EngineSha=EngineRelease.Sha256,EngineVersion=EngineRelease.Version; // подменяются только в тестах (--test-root)
   public Action<string> Progress=s=>{};
@@ -87,30 +85,34 @@ namespace ReplaySetup {
    return c;
   }
 
-  // ——— Загрузка и проверка движка ———
-  // Сначала архив целиком скачивается и проверяется — до любых изменений на диске: сбой сети ничего не ломает.
-  public static string FetchEngine(Paths p,Options o) {
-   if(o.EngineZip!=null){o.Progress("Проверяю архив движка…");Verify(o.EngineZip,o.EngineSha);return o.EngineZip;}
-   var drive=new DriveInfo(Path.GetPathRoot(Path.GetFullPath(p.InstallDir)));
-   if(drive.AvailableFreeSpace<EngineRelease.Size*4)throw new IOException("Мало места на диске "+drive.Name+": для движка записи нужно около 700 МБ");
-   string dir=Path.Combine(Path.GetTempPath(),"Vanta-engine-"+Guid.NewGuid().ToString("N").Substring(0,8));Directory.CreateDirectory(dir);
-   string zip=Path.Combine(dir,"OBS-Studio-"+EngineRelease.Version+"-Windows-x64.zip");
-   ServicePointManager.SecurityProtocol|=(SecurityProtocolType)3072; // TLS 1.2 — GitHub другой не принимает
-   Exception last=null;
-   for(int attempt=1;attempt<=3;attempt++){
-    try{Download(EngineRelease.Url,zip,o.Progress);Verify(zip,o.EngineSha);return zip;}
-    catch(Exception ex){last=ex;o.Progress("Загрузка прервалась ("+ex.Message+"), попытка "+(attempt+1)+" из 3…");Thread.Sleep(2000*attempt);}
-   }
-   try{Directory.Delete(dir,true);}catch{}
-   throw new IOException("Не удалось скачать движок записи с GitHub: "+last.Message+". Проверьте интернет; если работает VPN — попробуйте выключить его или сменить сервер, и повторите.");
+  public static string FetchEngine(Options o) {
+   o.Progress("Проверяю компоненты записи…");
+   if(o.EngineZip!=null){Verify(o.EngineZip,o.EngineSha);return o.EngineZip;}
+   string dir=Path.Combine(Path.GetTempPath(),"Vanta-engine-"+Guid.NewGuid().ToString("N"));
+   Directory.CreateDirectory(dir);
+   string zip=Path.Combine(dir,"engine.zip");
+   try{
+    using(var source=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.engine.zip"))
+    using(var file=File.Create(zip))source.CopyTo(file);
+    Verify(zip,o.EngineSha);
+    return zip;
+   }catch{Directory.Delete(dir,true);throw;}
   }
-  static void Download(string url,string file,Action<string> progress) {
-   var req=(HttpWebRequest)WebRequest.Create(url);req.UserAgent="Vanta-Setup/"+Version;req.Timeout=30000;req.ReadWriteTimeout=60000;
-   using(var resp=(HttpWebResponse)req.GetResponse())using(var src=resp.GetResponseStream())using(var dst=File.Create(file)){
-    long total=resp.ContentLength>0?resp.ContentLength:EngineRelease.Size,done=0;var buf=new byte[1<<16];int n;var shown=DateTime.MinValue;
-    while((n=src.Read(buf,0,buf.Length))>0){dst.Write(buf,0,n);done+=n;
-     if((DateTime.Now-shown).TotalMilliseconds>250){shown=DateTime.Now;progress("Скачиваю движок записи: "+(done>>20)+" из "+(total>>20)+" МБ");}}
-    if(done!=total)throw new IOException("скачано "+(done>>20)+" из "+(total>>20)+" МБ");}
+
+  static void InstallMedia(Paths p){
+   const string prefix="ffmpeg-8.0.1-essentials_build/";
+   using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.media.zip"))
+   using(var archive=new ZipArchive(stream,ZipArchiveMode.Read)){
+    foreach(string name in new[]{"bin/ffmpeg.exe","bin/ffprobe.exe","bin/ffplay.exe","LICENSE","README.txt"}){
+     string target=Path.Combine(p.InstallDir,name.StartsWith("bin/")?Path.GetFileName(name):"FFmpeg-"+name);
+     string staged=target+".tmp";
+     try{
+      archive.GetEntry(prefix+name).ExtractToFile(staged,true);
+      if(File.Exists(target))File.Replace(staged,target,null);
+      else File.Move(staged,target);
+     }finally{if(File.Exists(staged))File.Delete(staged);}
+    }
+   }
   }
   public static string Sha256Of(string file){using(var s=File.OpenRead(file))using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(s)).Replace("-","").ToLowerInvariant();}
   static void Verify(string zip,string sha){
@@ -190,22 +192,28 @@ namespace ReplaySetup {
 
   public static List<string> Install(Paths p,Options o) {
    var log=new List<string>();
-   // 1. Движок: нужен, если его нет или версия другая. Скачивается до любых изменений.
+   // Проверяем архив перед остановкой работающей копии.
    bool legacy=Directory.Exists(p.LegacyDir);
    string have=EngineVersion(p)??(Directory.Exists(p.EngineDir)?null:EngineVersionIn(p.LegacyEngineDir)),zip=null;bool fetch=o.Engine&&have!=o.EngineVersion;
-   if(fetch)zip=FetchEngine(p,o);
+   if(fetch)zip=FetchEngine(o);
    try{
     o.Progress("Устанавливаю…");
     StopOverlay(p);
     if(legacy){StopLegacy(p);log.AddRange(MigrateLegacy(p));}
     Directory.CreateDirectory(p.InstallDir);
-    using(var payload=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.Vanta.exe"))
-    using(var file=File.Create(p.Exe))payload.CopyTo(file);
+    string staged=p.Exe+".tmp";
+    try{
+     using(var payload=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.Vanta.exe"))
+     using(var file=File.Create(staged))payload.CopyTo(file);
+     if(File.Exists(p.Exe))File.Replace(staged,p.Exe,null);
+     else File.Move(staged,p.Exe);
+    }finally{if(File.Exists(staged))File.Delete(staged);}
     string self=Assembly.GetExecutingAssembly().Location;
     if(!string.Equals(Path.GetFullPath(self),Path.GetFullPath(p.Uninstaller),StringComparison.OrdinalIgnoreCase))File.Copy(self,p.Uninstaller,true);
     log.Add("Меню установлено: "+p.InstallDir);
-    if(fetch){o.Progress("Распаковываю движок записи…");InstallEngine(p,zip,o.EngineVersion);log.Add(have==null?"Движок записи установлен (OBS "+o.EngineVersion+")":"Движок записи обновлён: "+have+" → "+o.EngineVersion+", его настройки сохранены");}
-    else if(have!=null)log.Add("Движок записи уже установлен (OBS "+have+")");
+    if(fetch){o.Progress("Устанавливаю компоненты записи…");InstallEngine(p,zip,o.EngineVersion);}
+    o.Progress("Устанавливаю инструменты для клипов…");
+    InstallMedia(p);
    } finally { if(zip!=null&&o.EngineZip==null)try{Directory.Delete(Path.GetDirectoryName(zip),true);}catch{} }
 
    Directory.CreateDirectory(p.StartMenuDir);
@@ -235,7 +243,7 @@ namespace ReplaySetup {
     k.SetValue("NoModify",1,RegistryValueKind.DWord); k.SetValue("NoRepair",1,RegistryValueKind.DWord);
     k.SetValue("EstimatedSize",(int)(FolderSize(p.InstallDir)/1024),RegistryValueKind.DWord);
    }
-   if(o.Launch&&!p.Test)Process.Start(new ProcessStartInfo(p.Exe){WorkingDirectory=p.InstallDir,UseShellExecute=true});
+   if(o.Launch&&!p.Test)Process.Start(new ProcessStartInfo(p.Exe,o.BackgroundUpdate?"--hidden --from=update":""){WorkingDirectory=p.InstallDir,UseShellExecute=true});
    return log;
   }
   static long FolderSize(string dir){try{return new DirectoryInfo(dir).EnumerateFiles("*",SearchOption.AllDirectories).Sum(f=>f.Length);}catch{return 0;}}
@@ -304,8 +312,7 @@ namespace ReplaySetup {
    string installed=Installer.InstalledVersion(p);
    C<TextBlock>("VersionLabel").Text="Версия "+Installer.Version+(installed!=null?" · установлена "+installed:"");
    C<TextBlock>("PathLabel").Text=p.InstallDir;
-   string engine=Installer.EngineVersion(p)??Installer.EngineVersionIn(p.LegacyEngineDir);
-   C<TextBlock>("EngineLabel").Text=engine==EngineRelease.Version?"установлен (OBS "+engine+")":engine!=null?"OBS "+engine+" — будет обновлён до "+EngineRelease.Version+" (скачается "+(EngineRelease.Size>>20)+" МБ)":"скачается с GitHub OBS при установке ("+(EngineRelease.Size>>20)+" МБ)";
+   C<TextBlock>("EngineLabel").Text="Запись и обработка клипов входят в комплект";
    if(installed!=null){C<Button>("InstallButton").Content="Обновить";C<Button>("UninstallButton").Visibility=Visibility.Visible;
     var cur=Installer.CurrentState(p);C<CheckBox>("AutostartBox").IsChecked=cur.Autostart;C<CheckBox>("DesktopBox").IsChecked=cur.Desktop;C<CheckBox>("GpuBox").IsChecked=cur.GpuPriority;} // при обновлении — как сейчас
    C<Button>("CloseButton").Click+=(s,e)=>w.Close();
@@ -351,7 +358,7 @@ namespace ReplaySetup {
      if(uninstall){Installer.Uninstall(paths,false);Console.WriteLine("removed");return 0;}
      // Обновление без ключей сохраняет то, что выбрано сейчас; ключи явно включают или выключают.
      var cur=Installer.CurrentState(paths);
-     var o=new Options{Launch=!list.Contains("--no-launch"),Engine=!list.Contains("--no-engine"),EngineZip=arg("--engine-zip"),
+     var o=new Options{Launch=!list.Contains("--no-launch"),BackgroundUpdate=list.Contains("--background-update"),Engine=!list.Contains("--no-engine"),EngineZip=arg("--engine-zip"),
       Autostart=list.Contains("--no-autostart")?false:list.Contains("--autostart")||!cur.Installed||cur.Autostart,
       Desktop=list.Contains("--no-desktop")?false:list.Contains("--desktop")||(cur.Installed&&cur.Desktop),
       GpuPriority=list.Contains("--no-gpu-priority")?false:list.Contains("--gpu-priority")||cur.GpuPriority,

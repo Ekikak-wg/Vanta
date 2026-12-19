@@ -11,11 +11,12 @@ static class GamesTest {
 
  // Поддельный OBS: один источник захвата игры, две сцены, журнал запросов.
  sealed class FakeObs {
+  public string Kind = "game_capture";
   public Dictionary<string, object> Settings = new Dictionary<string, object> { { "capture_mode", "any_fullscreen" }, { "anti_cheat_hook", true } };
   public string Scene = "05 · Заставка"; public string Bounds = "OBS_BOUNDS_NONE"; public List<string> Calls = new List<string>();
   public Task<Dictionary<string, object>> Call(string req, Dictionary<string, object> d) {
    Calls.Add(req); var r = new Dictionary<string, object>();
-   if (req == "GetInputList") r["inputs"] = new object[] { Json.D("inputName", "Игра", "inputKind", "game_capture") };
+   if (req == "GetInputList") r["inputs"] = new object[] { Json.D("inputName", "Игра", "inputKind", Kind) };
    else if (req == "GetInputSettings") { if (Json.Str(d, "inputName") != "Игра") throw new InvalidOperationException("No source (600)"); r["inputSettings"] = new Dictionary<string, object>(Settings); }
    else if (req == "SetInputSettings") {
     var s = Json.Obj(d["inputSettings"]);
@@ -58,6 +59,13 @@ static class GamesTest {
   Check(g.ObsWindow == "Space Game#3A #221:UnrealWindow:SpaceGame.exe", "строка окна OBS с экранированием «:» и «#»: " + g.ObsWindow);
 
   var obs = new FakeObs(); var session = new GameSession(obs.Call);
+  var fallback = new FakeObs { Kind = "window_capture", Settings = Json.D("window", "", "capture_audio", true) };
+  var windows = new GameSession(fallback.Call);
+  windows.Capture(g, false).Wait();
+  Check(Json.Str(fallback.Settings,"window")==g.ObsWindow && Json.Int(fallback.Settings,"method")==2 &&
+        !Json.Bool(fallback.Settings,"cursor") && Json.Bool(fallback.Settings,"capture_audio"), "захват окна Windows привязан к игре, звук сохранён");
+  windows.Restore("",false).Wait();
+  Check(Json.Str(fallback.Settings,"window")=="", "захват окна отпускает закрытую игру");
   var log = session.Capture(g, true).Result;
   Check(Json.Str(obs.Settings, "capture_mode") == "window" && Json.Str(obs.Settings, "window") == g.ObsWindow && Json.Int(obs.Settings, "priority") == 2, "захват игры перенаправлен на окно игры (совпадение по exe)");
   Check(Json.Bool(obs.Settings, "anti_cheat_hook"), "остальные настройки источника сохранены");

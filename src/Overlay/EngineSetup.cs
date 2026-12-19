@@ -46,6 +46,9 @@ namespace ReplayOverlay {
     var screen=System.Windows.Forms.Screen.PrimaryScreen.Bounds;Directory.CreateDirectory(Path.GetDirectoryName(scenes));
     File.WriteAllText(scenes,Json.Encode(Collection(screen.Width,screen.Height)),new UTF8Encoding(false));
     log.Add("Движок записи: сцены «"+GameScene+"» и «"+ScreenScene+"», звук рабочего стола и микрофон");}
+   else if(RepairScreenMonitor(scenes))log.Add("Движок записи: захват экрана переключён на основной монитор");
+   if(!GameCaptureAvailable(home)&&UseWindowCapture(scenes))
+    log.Add("Захват игры недоступен. Для игры включён захват окна Windows.");
    return log;}
 
   public const string GameScene="Только игра",ScreenScene="Игра и экран",GameSource="Игра",ScreenSource="Экран";
@@ -95,15 +98,72 @@ namespace ReplayOverlay {
    catch(Exception){}
    return names;}
 
-  // Захват экрана OBS хранит монитор как путь устройства («\\?\DISPLAY#…#{e6f07b5f-…}»); без него кадр пустой.
+  // OBS принимает путь устройства и имя дисплея Windows. Имя остаётся запасным вариантом, если Windows не вернула путь.
   [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential,CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
   struct DisplayDevice{public int cb;[System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr,SizeConst=32)]public string DeviceName;[System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr,SizeConst=128)]public string DeviceString;public int StateFlags;[System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr,SizeConst=128)]public string DeviceID;[System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr,SizeConst=128)]public string DeviceKey;}
   [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)] static extern bool EnumDisplayDevices(string device,int index,ref DisplayDevice dd,int flags);
+  static string MonitorDevicePath(string name){
+   var dd=new DisplayDevice();dd.cb=System.Runtime.InteropServices.Marshal.SizeOf(dd);
+   return EnumDisplayDevices(name,0,ref dd,1)?dd.DeviceID:null; // EDD_GET_DEVICE_INTERFACE_NAME
+  }
   public static string PrimaryMonitorId(){
-   try{var dd=new DisplayDevice();dd.cb=System.Runtime.InteropServices.Marshal.SizeOf(dd);
-    if(EnumDisplayDevices(System.Windows.Forms.Screen.PrimaryScreen.DeviceName,0,ref dd,1))return dd.DeviceID??""; // 1 — EDD_GET_DEVICE_INTERFACE_NAME
-   }catch(Exception){}
-   return "";}
+   var screen=System.Windows.Forms.Screen.PrimaryScreen;
+   if(screen==null)return "";
+   string path=MonitorDevicePath(screen.DeviceName);
+   return string.IsNullOrEmpty(path)?screen.DeviceName:path;
+  }
+
+  static bool GameCaptureAvailable(EngineHome home){
+   if(!home.Installed)return true;
+   foreach(string arch in new[]{"64","32"}){
+    string file=Path.Combine(home.Root,@"data\obs-plugins\win-capture","graphics-hook"+arch+".dll");
+    try{using(var input=File.OpenRead(file))if(input.ReadByte()<0)return false;}
+    catch(IOException){return false;}
+    catch(UnauthorizedAccessException){return false;}
+   }
+   return true;
+  }
+
+  // Сохраняем UUID, микшер и ссылки обеих сцен. Захват окна Windows не требует подключения к процессу игры.
+  static bool UseWindowCapture(string file){
+   Dictionary<string,object> collection;
+   try{collection=Json.Decode(File.ReadAllText(file));}
+   catch(ArgumentException){return false;}
+   catch(InvalidOperationException){return false;}
+   object raw;
+   if(!collection.TryGetValue("sources",out raw)||!(raw is object[]))return false;
+   var game=((object[])raw).Select(Json.Obj).FirstOrDefault(s=>Json.Str(s,"name")==GameSource&&Json.Str(s,"id")=="game_capture");
+   if(game==null)return false;
+   var settings=Json.Obj(game["settings"]);
+   game["id"]=game["versioned_id"]="window_capture";
+   game["settings"]=Json.D("window","","method",2,"priority",2,"client_area",true,
+    "cursor",!settings.ContainsKey("capture_cursor")||Json.Bool(settings,"capture_cursor"),"capture_audio",Json.Bool(settings,"capture_audio"));
+   string temp=file+".vanta.tmp";
+   File.WriteAllText(temp,Json.Encode(collection),new UTF8Encoding(false));
+   File.Replace(temp,file,null);
+   return true;
+  }
+
+  // Штатный источник Vanta следует за основным монитором, в том числе после смены монитора или драйвера.
+  static bool RepairScreenMonitor(string file){
+   Dictionary<string,object> collection;
+   try{collection=Json.Decode(File.ReadAllText(file));}
+   catch(ArgumentException){return false;} // При повреждённой коллекции OBS попробует загрузить свою резервную копию.
+   catch(InvalidOperationException){return false;}
+   object raw;
+   if(!collection.TryGetValue("sources",out raw)||!(raw is object[]))return false;
+   var source=((object[])raw).Select(Json.Obj).FirstOrDefault(s=>Json.Str(s,"id")=="monitor_capture"&&Json.Str(s,"name")==ScreenSource);
+   if(source==null)return false;
+   var settings=Json.Obj(source.TryGetValue("settings",out raw)?raw:null);
+   string primary=PrimaryMonitorId();
+   if(primary.Length==0||primary==Json.Str(settings,"monitor_id"))return false;
+   settings["monitor_id"]=primary;
+   source["settings"]=settings;
+   string temp=file+".vanta.tmp";
+   File.WriteAllText(temp,Json.Encode(collection),new UTF8Encoding(false));
+   File.Replace(temp,file,null);
+   return true;
+  }
 
   public static string DefaultFolder(){return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),"Replay");}
   static int FreePort(int first){for(int p=first;p<first+40;p++){try{var l=new TcpListener(IPAddress.Loopback,p);l.Start();l.Stop();return p;}catch(SocketException){}}return first;}

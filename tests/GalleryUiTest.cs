@@ -69,8 +69,8 @@ static class GalleryUiTest {
    Check(C<StackPanel>("ClipDetail").Visibility==Visibility.Visible,"выбранный клип открыт сверху");
    Check(Pump(()=>msg.Text=="",10000),"проигрыватель открыл MKV (сообщение: «"+msg.Text+"»)");
    Check(Math.Abs(Field<double>("clipLength")-8)<0.2,"длительность в проигрывателе: "+Field<double>("clipLength").ToString("0.00"));
-   Check(C<MediaElement>("Player").IsMuted,"звук предпросмотра по умолчанию выключен");
-   Call("TogglePlay");var player=C<MediaElement>("Player");
+   Check(Field<VideoPreview>("Player").IsMuted,"звук предпросмотра по умолчанию выключен");
+   Call("TogglePlay");var player=Field<VideoPreview>("Player");
    Pump(()=>false,1200);double pos=player.Position.TotalSeconds;Call("TogglePlay");
    Check(pos>0.6,"воспроизведение идёт: за 1,2 с позиция "+pos.ToString("0.00")+" с");
    Check(C<Slider>("PlaySlider").Value>0.5,"ползунок следует за воспроизведением");
@@ -82,14 +82,16 @@ static class GalleryUiTest {
    Check(Math.Abs(Field<double>("trimEnd")-6.5)<0.05,"конец раньше начала — не принимается");
    Pump(()=>false,300);Snap(Path.Combine(shots,"gallery-detail.png"));
 
-   // Быстрая обрезка при открытом проигрывателе (2,0 с — ключевой кадр, поэтому длительность ровно 4,5 с; точная проверена в ClipsTest)
+   // Точная обрезка в открытом проигрывателе. Быстрый режим проверяет ClipsTest.
+   typeof(Overlay).GetField("precise",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(ov,true);
    var ffTask=(Task)Call("TrimClip");
    Wait(ffTask,30000);
    string cut=Path.Combine(dir,"Replay 2026-10-14_10-00-00 (обрезка).mp4");
    Check(ffTask.IsCompleted&&!ffTask.IsFaulted&&File.Exists(cut),"отрезок сохранён рядом: "+Path.GetFileName(cut));
    Check(Pump(()=>list.Children.Count==3,5000),"галерея обновилась: 3 видео");
    Check(Pump(()=>Field<ClipFile>("selectedClip")!=null&&Field<ClipFile>("selectedClip").Path==cut,3000),"выбран новый отрезок");
-   Check(Pump(()=>msg.Text==""&&Math.Abs(Field<double>("clipLength")-4.5)<0.15,10000),"длительность отрезка: "+Field<double>("clipLength").ToString("0.00")+" с (сообщение «"+msg.Text+"», проигрыватель "+(player.NaturalDuration.HasTimeSpan?player.NaturalDuration.TimeSpan.TotalSeconds.ToString("0.000"):"нет")+", Windows "+Field<ClipFile>("selectedClip").Seconds.ToString("0.000")+", ffprobe "+Ffmpeg.Duration(Ffmpeg.Probe(ff),cut).ToString("0.000")+")");
+   Check(Pump(()=>msg.Text==""&&player.HasVideo&&Math.Abs(Field<double>("clipLength")-4.5)<0.15,10000),"проигрыватель открыл отрезок длиной 4,5 с");
+   Check(Math.Abs(Ffmpeg.Duration(Ffmpeg.Probe(ff),cut)-4.5)<0.15,"ffprobe подтвердил длину отрезка");
    Check(File.Exists(Path.Combine(dir,"Replay 2026-10-14_10-00-00.mkv")),"исходный клип не тронут");
 
    // Переименование открытого в проигрывателе файла
@@ -100,8 +102,13 @@ static class GalleryUiTest {
    C<TextBox>("RenameBox").Text="плохое:имя";var bad=(Task)Call("RenameClip");Pump(()=>bad.IsCompleted,2000);
    Check(bad.IsFaulted&&File.Exists(renamed),"недопустимое имя — ошибка, файл на месте");
 
+   string unusual=Path.Combine(dir,"FFV1.mkv");
+   Run(ff,"-hide_banner -v error -f lavfi -i testsrc2=size=320x180:rate=24:duration=3 -c:v ffv1 \""+unusual+"\"");
+   Call("SelectClip",new ClipFile{Path=unusual,Name="FFV1",Extension=".mkv",Seconds=3});
+   Check(Pump(()=>msg.Text==""&&player.HasVideo,15000),"предпросмотр MKV с кодеком FFV1 через комплект Vanta: "+msg.Text);
+   Check(File.Exists(unusual)&&player.HasVideo,"источник сохранён и видео открыто");
    Call("ShowPage","main");
-   Check(C<MediaElement>("Player").Source==null,"уход со страницы закрывает проигрыватель");
+   Check(!player.Loaded&&!player.HasVideo,"уход со страницы закрывает проигрыватель");
    ov.Exit();
   }
   catch(Exception ex){Check(false,"исключение: "+ex);}

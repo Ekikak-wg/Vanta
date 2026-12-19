@@ -58,7 +58,7 @@
 ## Установка
 
 1. Запустите [**Vanta-Setup.exe**](https://github.com/Ekikak-wg/Vanta/releases/latest/download/Vanta-Setup.exe) — права администратора не нужны.
-2. Установщик сам скачает движок записи (официальный OBS Studio 32.2.2, 188 МБ) и сверит контрольную сумму. Ваш OBS Studio, если он есть, не трогается.
+2. Запись, обрезка и извлечение звука доступны сразу после установки. Все компоненты входят в установщик.
 3. Нажмите **Alt+Z** в игре.
 
 Обновление с Replay OBS (прежнее название) — просто запустите установщик Vanta: он сам перенесёт настройки и движок.
@@ -75,4 +75,4 @@
 📖 [Руководство](docs/GUIDE.md) — движок, звук, приватность, галерея, ограничения, сборка из исходников<br>
 📦 [Все версии](https://github.com/Ekikak-wg/Vanta/releases)
 
-<sub>[GPL-2.0](LICENSE) · движок — [OBS Studio](https://obsproject.com) (GPL-2.0): установщик скачивает его официальный архив, кода OBS в репозитории нет.</sub>
+<sub>[GPL-2.0](LICENSE) · В комплект входят [OBS Studio 32.2.2](https://github.com/obsproject/obs-studio/tree/32.2.2) и [FFmpeg 8.0.1](https://github.com/GyanD/codexffmpeg/releases/tag/8.0.1).</sub>

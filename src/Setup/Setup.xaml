@@ -21,7 +21,7 @@
   <Border Background="#1A1E22" CornerRadius="10" Padding="16,12" Margin="0,18,0,0">
    <StackPanel>
     <Grid Margin="0,0,0,6"><Grid.ColumnDefinitions><ColumnDefinition Width="130"/><ColumnDefinition/></Grid.ColumnDefinitions>
-     <TextBlock Text="Движок записи" Foreground="#8E99A4"/><TextBlock x:Name="EngineLabel" Grid.Column="1" TextWrapping="Wrap"/></Grid>
+     <TextBlock Text="В комплекте" Foreground="#8E99A4"/><TextBlock x:Name="EngineLabel" Grid.Column="1" TextWrapping="Wrap"/></Grid>
     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="130"/><ColumnDefinition/></Grid.ColumnDefinitions>
      <TextBlock Text="Папка" Foreground="#8E99A4"/><TextBlock x:Name="PathLabel" Grid.Column="1" TextWrapping="Wrap"/></Grid>
    </StackPanel>
@@ -32,7 +32,7 @@
    <CheckBox x:Name="GpuBox" IsChecked="True"><TextBlock TextWrapping="Wrap" Text="Приоритет записи на видеокарте — меньше пропусков кадров под нагрузкой (Windows один раз спросит разрешение)"/></CheckBox>
    <CheckBox x:Name="DesktopBox" IsChecked="False" Content="Ярлык на рабочем столе"/>
    <CheckBox x:Name="LaunchBox" IsChecked="True" Content="Открыть меню после установки"/>
-   <TextBlock Style="{StaticResource Hint}" Text="Движок записи — официальный OBS Studio (лицензия GPL-2.0) в скрытом виде: скачивается с GitHub проекта OBS, сверяется по контрольной сумме и работает без окна. Ваш OBS Studio, если он установлен, не трогается."/>
+   <TextBlock Style="{StaticResource Hint}" Text="Для установки не требуется интернет. Открыть Vanta во время игры можно сочетанием Alt+Z."/>
   </StackPanel>
 
   <TextBlock x:Name="StatusLabel" Margin="0,16,0,0" TextWrapping="Wrap" Foreground="#C6E8A3" Visibility="Collapsed"/>

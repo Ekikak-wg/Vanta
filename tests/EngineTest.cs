@@ -26,9 +26,26 @@ static class EngineTest {
    Check(Make().OutputsBusy().Result&&sent.Count==3,"занята виртуальная камера — выходы заняты");
    answer=(r,d)=>Json.D("outputActive",false);
    Check(!Make().OutputsBusy().Result,"всё остановлено — выходы свободны");
+   answer=(r,d)=>{if(r=="GetVirtualCamStatus")throw new InvalidOperationException("VirtualCam is not available. (604)");return Json.D("outputActive",false);};
+   Check(!Make().OutputsBusy().Result,"отсутствие виртуальной камеры не мешает обновлению");
    answer=(r,d)=>Json.D("recordDirectory","D:/Видео/OBS");
    Check(Make().RecordDirectory().Result==@"D:\Видео\OBS","папка записей — с обратными косыми");
    e=Make();e.SetRecordDirectory(@"E:\Клипы").Wait();Check(sent[0]=="SetRecordDirectory "+Json.Encode(Json.D("recordDirectory","E:/Клипы")),"смена папки — с прямыми косыми");
+
+   // Текущий основной монитор подставляется и при работающем движке.
+   string primary=EngineSetup.PrimaryMonitorId(),selectedMonitor=@"\\?\DISPLAY#VANTA-TEST-DISCONNECTED";
+   answer=(r,d)=>{
+    if(r=="GetInputList")return Json.D("inputs",new object[]{Json.D("inputName",EngineSetup.ScreenSource)});
+    if(r=="GetInputSettings")return Json.D("inputSettings",Json.D("monitor_id",selectedMonitor,"capture_cursor",false));
+    selectedMonitor=Json.Str(Json.Obj(d["inputSettings"]),"monitor_id");
+    return Json.D();};
+   e=Make();
+   Check(e.SelectPrimaryMonitor().Result&&sent.Last()=="SetInputSettings "+Json.Encode(Json.D("inputName",EngineSetup.ScreenSource,"inputSettings",Json.D("monitor_id",primary),"overlay",true)),
+    "работающий движок обновляет только идентификатор штатного монитора");
+   sent.Clear();
+   Check(!e.SelectPrimaryMonitor().Result&&sent.Count==2,"настроенный основной монитор не перезапускается");
+   answer=(r,d)=>Json.D("inputs",new object[]{Json.D("inputName","Другой монитор")});
+   Check(!Make().SelectPrimaryMonitor().Result&&sent.Count==1,"другие источники монитора не меняются");
 
    // Повтор
    answer=(r,d)=>{throw new InvalidOperationException("Replay buffer not active (604)");};
@@ -117,15 +134,39 @@ static class EngineTest {
     var fixLog=EngineSetup.Prepare(home,folder);
     Check(EngineSetup.IniGet(ini,"AdvOut","RecEncoder")=="h264_texture_amf"&&fixLog.Count==1,"нет NVENC в журнале — выбран AMF ("+string.Join("; ",fixLog)+")");
     Check(EngineSetup.Prepare(home,folder).Count==0,"кодировщик есть в журнале — профиль не трогается");
+    string scenes=System.IO.Path.Combine(cfg,@"basic\scenes\Replay.json");
+    var saved=Json.Decode(System.IO.File.ReadAllText(scenes));
+    var sources=((object[])saved["sources"]).Select(Json.Obj).ToList();
+    var monitor=sources.Single(s=>Json.Str(s,"name")==EngineSetup.ScreenSource);
+    var settings=Json.Obj(monitor["settings"]);
+    string currentMonitor=EngineSetup.PrimaryMonitorId();
+    settings["monitor_id"]=@"\\?\DISPLAY#VANTA-TEST-DISCONNECTED";
+    settings["capture_cursor"]=false;
+    saved["current_program_scene"]=EngineSetup.ScreenScene;
+    System.IO.File.WriteAllText(scenes,Json.Encode(saved));
+    Check(EngineSetup.Prepare(home,folder).Count==1&&currentMonitor.Length>0,"отключённый монитор заменён при подготовке существующей коллекции");
+    settings["monitor_id"]=currentMonitor;
+    Check(System.IO.File.ReadAllText(scenes)==Json.Encode(saved),"в коллекции изменился только идентификатор монитора");
+    Check(EngineSetup.Prepare(home,folder).Count==0&&System.IO.File.ReadAllText(scenes)==Json.Encode(saved),"настроенный основной монитор сохранён");
+    System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(home.Executable));
+    System.IO.File.WriteAllText(home.Executable,"test");
+    EngineSetup.Prepare(home,folder);
+    var repaired=Json.Decode(System.IO.File.ReadAllText(scenes));
+    var window=((object[])repaired["sources"]).Select(Json.Obj).Single(x=>Json.Str(x,"name")==EngineSetup.GameSource);
+    Check(Json.Str(window,"id")=="window_capture"&&Json.Int(Json.Obj(window["settings"]),"method")==2&&
+     Json.Str(window,"uuid")==Json.Str(sources.Single(x=>Json.Str(x,"name")==EngineSetup.GameSource),"uuid"),"без модулей захвата игра переходит на Windows с прежним UUID");
+    Check(EngineSetup.Prepare(home,folder).Count==0,"повторная подготовка сохраняет захват окна");
     var raw=System.IO.File.ReadAllBytes(user);Check(raw.Length>3&&raw[0]==0xEF&&raw[1]==0xBB&&raw[2]==0xBF&&System.Text.Encoding.UTF8.GetString(raw).Count(c=>c=='\uFEFF')==1,"INI в UTF-8 с одной BOM");
    }finally{try{System.IO.Directory.Delete(root,true);}catch(Exception){}}
    Check(EngineSetup.EncoderFor(new[]{"Intel(R) UHD Graphics 770","NVIDIA GeForce RTX 4070"})=="obs_nvenc_h264_tex","Intel + NVIDIA → NVENC");
    Check(EngineSetup.EncoderFor(new[]{"AMD Radeon RX 7800 XT"})=="h264_texture_amf"&&EngineSetup.EncoderFor(new[]{"Intel(R) Arc(TM) A770 Graphics"})=="obs_qsv11_v2","AMD → AMF, Intel Arc → Quick Sync");
    Check(EngineSetup.EncoderFor(new[]{"Microsoft Basic Display Adapter"})=="obs_x264","без видеокарты — процессор");
    string quiet=QuietMode.Profile();Check(quiet!=null&&quiet.StartsWith("Microsoft.QuietHoursProfile."),"режим «Не беспокоить» читается (сейчас "+quiet+"); тест его не меняет");
-   string mon=EngineSetup.PrimaryMonitorId();Check(mon.StartsWith(@"\\?\DISPLAY#")&&mon.EndsWith("{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"),"основной монитор: путь устройства, как в OBS");
    var col=EngineSetup.Collection(2560,1440);var srcs=((object[])col["sources"]).Select(Json.Obj).ToList();
    Check(Json.Str(col,"current_program_scene")==EngineSetup.GameScene&&srcs.Count(x=>Json.Str(x,"id")=="scene")==2&&Json.Str(Json.Obj(Json.Obj(col["AuxAudioDevice1"])["settings"]),"device_id")=="default","коллекция: две сцены, микрофон по умолчанию");
+   var screen=srcs.Single(s=>Json.Str(s,"id")=="monitor_capture");
+   string mon=Json.Str(Json.Obj(screen["settings"]),"monitor_id");
+   Check(mon.Length>0&&mon==EngineSetup.PrimaryMonitorId(),"новая коллекция захватывает основной монитор");
    var gs=srcs.First(x=>Json.Str(x,"id")=="game_capture");Check(!Json.Bool(Json.Obj(gs["settings"]),"capture_audio"),"захват игры без своего звука (нет двойного звука)");
    var item=Json.Obj(((object[])Json.Obj(srcs.First(x=>Json.Str(x,"name")==EngineSetup.GameScene)["settings"])["items"])[0]);
    Check(Json.Str(item,"source_uuid")==Json.Str(gs,"uuid")&&Json.Int(item,"bounds_type")==2&&Convert.ToDouble(Json.Obj(item["bounds"])["x"])==2560,"игра вписана в кадр 2560×1440");

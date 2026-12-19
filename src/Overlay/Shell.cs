@@ -59,7 +59,7 @@ namespace ReplayOverlay {
   static string DurationWords(int s){if(s%60==0){int m=s/60;return m+" "+(m%10==1&&m%100!=11?"минуту":m%10>=2&&m%10<=4&&(m%100<12||m%100>14)?"минуты":"минут");}if(s<60)return s+" с";return (s/60)+" мин "+(s%60)+" с";}
 
   bool ReplayOn{get{return replay;}}
-  async Task ToggleReplay(){EnsureReady();await engine.ToggleReplay();await Refresh();}
+  async Task ToggleReplay(){EnsureReady();if(!ReplayOn){privacy.Kick();await ReconcilePrivacy();}await engine.ToggleReplay();await Refresh();}
 
   // Длительность буфера: движок читает её при запуске буфера, поэтому буфер перезапускается.
   async Task ApplyDuration(){EnsureReady();int seconds=(int)C<Slider>("DurationSlider").Value;if(seconds==duration){Message("Длительность уже "+FormatDuration(seconds));return;}

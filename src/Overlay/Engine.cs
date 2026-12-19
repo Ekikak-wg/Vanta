@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ReplayOverlay {
@@ -30,9 +32,11 @@ namespace ReplayOverlay {
   EngineHome Home{get;}
   bool IsRunning{get;}
   void Close();                                        // закрыть движок штатно
+  void RemoveTrayIcon();                               // оставить в трее только значок меню
   List<string> VisibleWindows();                       // заголовки видимых окон движка (у скрытого их быть не должно)
   bool IsProcess(string exeName);                      // это процесс движка (для списков программ и звука)
   bool LaunchHidden(bool startReplay,string reason);   // запустить без окна, если ещё не запущен
+  Task<bool> SelectPrimaryMonitor();
 
   // Запись
   Task<bool> ToggleRecord();                           // возвращает: идёт ли запись после переключения
@@ -99,6 +103,18 @@ namespace ReplayOverlay {
  }
 
  static class EngineWindows {
+  const uint NimDelete=2;
+  const uint QtTrayIconId=0;
+  // NOTIFYICONDATAW_V1_SIZE: для NIM_DELETE нужны только HWND и идентификатор.
+  [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+  struct TrayIconData {
+   public int Size;
+   public IntPtr Window;
+   public uint Id,Flags,CallbackMessage;
+   public IntPtr Icon;
+   [MarshalAs(UnmanagedType.ByValTStr,SizeConst=64)] public string Tip;
+  }
+  [DllImport("shell32.dll",CharSet=CharSet.Unicode)] static extern bool Shell_NotifyIcon(uint message,ref TrayIconData data);
   [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,uint msg,IntPtr w,IntPtr l);
   delegate bool EnumProc(IntPtr h,IntPtr l);
   [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f,IntPtr l);
@@ -106,6 +122,18 @@ namespace ReplayOverlay {
   [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetWindowText(IntPtr h,System.Text.StringBuilder s,int n);
   // Главное окно OBS скрыто, поэтому Process.MainWindowHandle его не видит: ищем окно процесса с заголовком «OBS …».
   [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  public static void RemoveTrayIcon(int pid){
+   var title=new System.Text.StringBuilder(64);
+   EnumWindows((h,l)=>{
+    int owner;GetWindowThreadProcessId(h,out owner);
+    if(owner!=pid)return true;
+    GetWindowText(h,title,title.Capacity);
+    if(title.ToString()=="QTrayIconMessageWindow"){
+     var icon=new TrayIconData{Size=Marshal.SizeOf(typeof(TrayIconData)),Window=h,Id=QtTrayIconId};
+     Shell_NotifyIcon(NimDelete,ref icon);
+    }
+    return true;
+   },IntPtr.Zero);}
   // Видимые окна процесса движка: у скрытого движка их быть не должно — появилось, значит OBS что-то спрашивает или сообщает.
   public static List<string> VisibleTitles(int pid){
    var list=new List<string>();
@@ -120,6 +148,7 @@ namespace ReplayOverlay {
  // Движок OBS Studio: запросы obs-websocket v5 и их события.
  public sealed class ObsEngine : IEngine {
   readonly EngineHome home; readonly ObsClient client;
+  readonly SemaphoreSlim monitorGate=new SemaphoreSlim(1,1);
   readonly Func<string,Dictionary<string,object>,Task<Dictionary<string,object>>> fake;
   public ObsEngine(EngineHome home){this.home=home;client=new ObsClient{ConfigFile=home.WebSocketConfig};
    ObsConfig.Root=home.ConfigRoot; // журналы, профиль и кодировщики читаются из папки движка
@@ -160,6 +189,7 @@ namespace ReplayOverlay {
   // Ждём до 5 с, чтобы следующий запуск меню не застал копию на выходе (тогда новая не запустится, а старая вот-вот закроется).
   // Копию с правами администратора закрывает задача «Close engine»: её окно не принимает WM_CLOSE от меню.
   public List<string> VisibleWindows(){var l=new List<string>();foreach(var p in home.Running())l.AddRange(EngineWindows.VisibleTitles(p.Id));return l;}
+  public void RemoveTrayIcon(){foreach(var p in home.Running())using(p)EngineWindows.RemoveTrayIcon(p.Id);}
   public const string NotInstalled="Движок записи не установлен — запустите установщик "+Brand.Name+" ещё раз";
   public void Close(){foreach(var p in home.Running()){try{
     bool asked=EngineWindows.Close(p.Id);
@@ -184,13 +214,37 @@ namespace ReplayOverlay {
    catch(Exception ex){Log.Write("Не удалось запустить движок записи: "+ex.Message);return false;}}
 
 
+  // Меняем только выбор экрана, поэтому сцены, фильтры, исключения и запись продолжают работать.
+  public async Task<bool> SelectPrimaryMonitor(){
+   await monitorGate.WaitAsync();
+   try{
+    var list=await Call("GetInputList",Json.D("inputKind","monitor_capture"));
+    object raw;
+    if(!list.TryGetValue("inputs",out raw)||!(raw is object[])||
+     !((object[])raw).Any(o=>Json.Str(Json.Obj(o),"inputName")==EngineSetup.ScreenSource))return false;
+    var input=await Call("GetInputSettings",Json.D("inputName",EngineSetup.ScreenSource));
+    var settings=Json.Obj(input["inputSettings"]);
+    string primary=EngineSetup.PrimaryMonitorId();
+    if(primary.Length==0||primary==Json.Str(settings,"monitor_id"))return false;
+    await Call("SetInputSettings",Json.D("inputName",EngineSetup.ScreenSource,"inputSettings",Json.D("monitor_id",primary),"overlay",true));
+    return true;
+   }finally{monitorGate.Release();}
+  }
+
   // ——— Запись ———
   public async Task<bool> ToggleRecord(){return Json.Bool(await Call("ToggleRecord"),"outputActive");}
   public async Task<RecordStatus> Record(){var r=await Call("GetRecordStatus");return new RecordStatus{Active=Json.Bool(r,"outputActive"),DurationMs=Json.Int(r,"outputDuration")};}
   public async Task<bool> IsStreaming(){return Json.Bool(await Call("GetStreamStatus"),"outputActive");}
   public async Task<bool> OutputsBusy(){
-   var rec=Call("GetRecordStatus");var stream=Call("GetStreamStatus");var camera=Call("GetVirtualCamStatus");
-   return Json.Bool(await rec,"outputActive")||Json.Bool(await stream,"outputActive")||Json.Bool(await camera,"outputActive");}
+   var rec=Call("GetRecordStatus");
+   var stream=Call("GetStreamStatus");
+   if(Json.Bool(await rec,"outputActive")||Json.Bool(await stream,"outputActive"))return true;
+   try{return Json.Bool(await Call("GetVirtualCamStatus"),"outputActive");}
+   catch(InvalidOperationException ex){
+    if(!ex.Message.EndsWith("(604)"))throw;
+    return false; // В портативной установке драйвера виртуальной камеры может не быть.
+   }
+  }
   public async Task<string> RecordDirectory(){return Json.Str(await Call("GetRecordDirectory"),"recordDirectory").Replace('/','\\');}
   public Task SetRecordDirectory(string dir){return Call("SetRecordDirectory",Json.D("recordDirectory",dir.Replace('\\','/')));}
 
