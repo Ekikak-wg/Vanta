@@ -380,6 +380,7 @@
         <Button x:Name="SoundButton" Grid.Column="2" Content="Звук выкл" Padding="10,7" FontSize="11"/>
         <Slider x:Name="VolumeSlider" Grid.Column="3" Minimum="0" Maximum="1" Value="0.8" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="Громкость предпросмотра"/>
        </Grid>
+       <ComboBox x:Name="PreviewTrack" Visibility="Collapsed" Margin="0,6,0,0" ToolTip="Звуковая дорожка предпросмотра"/>
        <Grid Margin="0,8,0,0" Height="24">
         <Border Height="4" CornerRadius="2" Background="#363B43" Margin="7,0" VerticalAlignment="Center"/>
         <Canvas x:Name="TrimBar" Margin="7,0" IsHitTestVisible="False">

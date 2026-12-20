@@ -70,8 +70,17 @@ static class GalleryUiTest {
    Check(Pump(()=>msg.Text=="",10000),"проигрыватель открыл MKV (сообщение: «"+msg.Text+"»)");
    Check(Math.Abs(Field<double>("clipLength")-8)<0.2,"длительность в проигрывателе: "+Field<double>("clipLength").ToString("0.00"));
    Check(Field<VideoPreview>("Player").IsMuted,"звук предпросмотра по умолчанию выключен");
+   var tracks=C<ComboBox>("PreviewTrack");
+   Check(Pump(()=>tracks.Items.Count==2,5000),"обе дорожки доступны");
+   tracks.SelectedIndex=1;
+   Check(Field<VideoPreview>("Player").Track==1,"выбор второй дорожки");
    Call("TogglePlay");var player=Field<VideoPreview>("Player");
-   Pump(()=>false,1200);double pos=player.Position.TotalSeconds;Call("TogglePlay");
+   Pump(()=>false,450);
+   var audioField=typeof(VideoPreview).GetField("audio",BindingFlags.NonPublic|BindingFlags.Instance);
+   var audio=audioField.GetValue(player);
+   player.Volume=0.25;
+   Check(audio!=null&&audio==audioField.GetValue(player),"громкость не перезапускает аудио");
+   Pump(()=>false,750);double pos=player.Position.TotalSeconds;Call("TogglePlay");
    Check(pos>0.6,"воспроизведение идёт: за 1,2 с позиция "+pos.ToString("0.00")+" с");
    Check(C<Slider>("PlaySlider").Value>0.5,"ползунок следует за воспроизведением");
    C<Slider>("PlaySlider").Value=2.0;Pump(()=>false,200);Call("SetTrim",true);
@@ -82,8 +91,8 @@ static class GalleryUiTest {
    Check(Math.Abs(Field<double>("trimEnd")-6.5)<0.05,"конец раньше начала — не принимается");
    Pump(()=>false,300);Snap(Path.Combine(shots,"gallery-detail.png"));
 
-   // Точная обрезка в открытом проигрывателе. Быстрый режим проверяет ClipsTest.
-   typeof(Overlay).GetField("precise",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(ov,true);
+   // Быстрая обрезка должна сохранить точную длительность даже при ранней перемотке MKV.
+   typeof(Overlay).GetField("precise",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(ov,false);
    var ffTask=(Task)Call("TrimClip");
    Wait(ffTask,30000);
    string cut=Path.Combine(dir,"Replay 2026-10-14_10-00-00 (обрезка).mp4");

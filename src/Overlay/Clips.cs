@@ -113,6 +113,18 @@ namespace ReplayOverlay {
   static string Q(string path){return "\""+path+"\"";}
   // Аргументы обрезки. Быстро (precise=false) — без перекодирования, все дорожки как есть; начало — по ключевому кадру не позже start.
   // Точно — видео перекодируется (videoEncoder: h264_nvenc или libx264), звук всех дорожек — в AAC, чтобы не разъехался с картинкой.
+  public static bool KeyframeAt(string probe,string path,double start){
+   if(probe==null)return false;
+   try{
+    string args="-v error -select_streams v:0 -read_intervals "+S(start)+"%+#1 -show_entries packet=pts_time,flags -of csv=p=0 "+Q(path);
+    using(var p=Process.Start(new ProcessStartInfo(probe,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true})){
+     if(!p.WaitForExit(5000)){p.Kill();return false;}
+     var parts=p.StandardOutput.ReadToEnd().Trim().Split(',');
+     double pts;
+     return p.ExitCode==0&&parts.Length==2&&parts[1].StartsWith("K")&&double.TryParse(parts[0],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out pts)&&Math.Abs(pts-start)<0.001;
+    }
+   }catch(Exception){return false;}
+  }
   public static string TrimArgs(string input,string output,double start,double end,bool precise,string videoEncoder) {
    bool mp4=System.IO.Path.GetExtension(output.EndsWith(".part")?output.Substring(0,output.Length-5):output).ToLowerInvariant()==".mp4";
    var a=new StringBuilder("-hide_banner -nostdin -y -ss "+S(start)+" -i "+Q(input)+" -t "+S(end-start));

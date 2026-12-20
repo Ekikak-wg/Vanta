@@ -24,6 +24,7 @@ static class PrivacyLatencyTest {
   try {
    IntPtr h = IntPtr.Zero; for (int i = 0; i < 100 && h == IntPtr.Zero; i++) { Thread.Sleep(50); p.Refresh(); h = p.MainWindowHandle; }
    Check(h != IntPtr.Zero, "окно charmap появилось");
+   ShowWindow(h,6);Pump(350);ShowWindow(h,9);Pump(500);
    SetWindowPos(h, IntPtr.Zero, -4000, -4000, 0, 0, 0x0001 | 0x0010 | 0x0004); // за краем экрана, без активации
    Pump(300);
    w.Enabled = true; Pump(500);

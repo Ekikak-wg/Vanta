@@ -92,6 +92,10 @@ try {
  Check (-not (Test-Path "$engine.new") -and -not (Test-Path "$engine.old")) 'engine update: no leftover temporary engine folders'
 
  Check ((Test-Path (Join-Path $install 'ffmpeg.exe')) -and (Test-Path (Join-Path $install 'ffprobe.exe'))) 'media tools installed alongside Vanta'
+ Set-Content -Encoding ASCII (Join-Path $engine 'data\readme.txt') 'broken'
+ Check ((Run (EngineArgs $z2 '99.0.2')) -eq 0 -and (Text (Join-Path $engine 'data\readme.txt')) -eq 'fake engine') 'repair damaged engine'
+ Move-Item -LiteralPath $engine -Destination "$engine.old"
+ Check ((Run (EngineArgs $z2 '99.0.2')) -eq 0 -and (Text (Join-Path $cfg 'user.ini')) -eq 'keep-me') 'recover interrupted swap'
  # 6. Uninstall removes the menu and the engine.
  Check ((Run @('--uninstall')) -eq 0) 'uninstall: exit code 0'
  Check (-not (Test-Path $install)) 'uninstall: program folder with the engine removed'

@@ -24,7 +24,9 @@ static class PrivacyTest {
   try {
    IntPtr h = IntPtr.Zero; for (int i = 0; i < 100 && h == IntPtr.Zero; i++) { Thread.Sleep(50); p.Refresh(); h = p.MainWindowHandle; }
    Check(h != IntPtr.Zero, "окно charmap появилось");
-   SetWindowPos(h, IntPtr.Zero, 200, 200, 0, 0, 0x0001 | 0x0040); // SWP_NOSIZE|SWP_SHOWWINDOW
+   ShowWindow(h,6);Pump(350);ShowWindow(h,9); // normalize the initial window state
+   Pump(500);
+   SetWindowPos(h, new IntPtr(-1), 200, 200, 0, 0, 0x0001 | 0x0040); // SWP_NOSIZE|SWP_SHOWWINDOW
    Pump(400);
    Check(PrivacyWatcher.RunningApps().ContainsKey("charmap"), "charmap есть в списке запущенных приложений");
    Check(watcher.Evaluate().Contains("charmap"), "видимое окно обнаружено");
@@ -37,7 +39,7 @@ static class PrivacyTest {
    watcher.IgnoredProcess = 0; // своя форма теста участвует как перекрывающее окно
    Rect wr; GetWindowRect(h, out wr); var area = Rectangle.FromLTRB(wr.L - 20, wr.T - 20, wr.R + 20, wr.B + 20); // закрываем только окно charmap
    var cover = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Bounds = area, TopMost = true, BackColor = Color.Black, ShowInTaskbar = false };
-   cover.Show(); Pump(500);
+   cover.Show();SetWindowPos(cover.Handle,new IntPtr(-1),area.X,area.Y,area.Width,area.Height,0x0040); Pump(500);
    Check(!watcher.Evaluate().Contains("charmap"), "окно, полностью закрытое другим, не считается видимым");
    cover.Bounds = new Rectangle(0, 0, 150, 150); Pump(400);
    Check(watcher.Evaluate().Contains("charmap"), "частично открытое окно видно");

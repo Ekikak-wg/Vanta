@@ -119,18 +119,33 @@ namespace ReplaySetup {
    string got=Sha256Of(zip);
    if(got!=sha.ToLowerInvariant())throw new InvalidDataException("контрольная сумма архива движка не совпала — файл повреждён или подменён");}
 
-  // Распаковка рядом: новая версия — в engine.new, настройки движка (папка config) переносятся из прежней; затем замена.
-  public static void InstallEngine(Paths p,string zip,string version) {
-   string fresh=p.EngineDir+".new",old=p.EngineDir+".old";
-   foreach(string d in new[]{fresh,old})if(Directory.Exists(d))Directory.Delete(d,true);
+  static void CopySettings(string source,string target){
+   if((File.GetAttributes(source)&FileAttributes.ReparsePoint)!=0)throw new IOException("Ссылка в папке настроек: "+source);
+   Directory.CreateDirectory(target);
+   foreach(string file in Directory.GetFiles(source))File.Copy(file,Path.Combine(target,Path.GetFileName(file)),true);
+   foreach(string dir in Directory.GetDirectories(source))CopySettings(dir,Path.Combine(target,Path.GetFileName(dir)));
+  }
+  public static void InstallEngine(Paths p,string zip,string version){
+   string live=p.EngineDir,fresh=live+".new",old=live+".old";
+   if(!Directory.Exists(live)&&Directory.Exists(old))Directory.Move(old,live);
+   // Older installers could leave the only config in engine.new.
+   string config=Path.Combine(live,"config");
+   foreach(string dir in new[]{fresh,old}){
+    string saved=Path.Combine(dir,"config");
+    if(!Directory.Exists(config)&&Directory.Exists(saved)){
+     Directory.CreateDirectory(live);
+     Directory.Move(saved,config);
+    }
+    if(Directory.Exists(dir))Directory.Delete(dir,true);
+   }
    ZipFile.ExtractToDirectory(zip,fresh);
-   if(!File.Exists(Path.Combine(fresh,@"bin\64bit\obs64.exe"))){Directory.Delete(fresh,true);throw new InvalidDataException("в архиве нет bin\\64bit\\obs64.exe");}
-   string config=Path.Combine(p.EngineDir,"config");
-   if(Directory.Exists(config))Directory.Move(config,Path.Combine(fresh,"config"));
-   if(Directory.Exists(p.EngineDir))Directory.Move(p.EngineDir,old);
-   Directory.Move(fresh,p.EngineDir);
-   File.WriteAllText(p.EngineMarker,Json.Encode(Json.D("version",version,"source",EngineRelease.Url)),new System.Text.UTF8Encoding(false));
-   if(Directory.Exists(old))try{Directory.Delete(old,true);}catch{}
+   if(!File.Exists(Path.Combine(fresh,@"bin\64bit\obs64.exe")))throw new InvalidDataException("Нет файла движка");
+   if(Directory.Exists(config))CopySettings(config,Path.Combine(fresh,"config"));
+   File.WriteAllText(Path.Combine(fresh,"replay-engine.json"),Json.Encode(Json.D("version",version,"source",EngineRelease.Url)),new System.Text.UTF8Encoding(false));
+   if(Directory.Exists(live))Directory.Move(live,old);
+   try{Directory.Move(fresh,live);}
+   catch{if(Directory.Exists(old)&&!Directory.Exists(live))Directory.Move(old,live);throw;}
+   if(Directory.Exists(old))try{Directory.Delete(old,true);}catch(IOException){}catch(UnauthorizedAccessException){}
   }
 
   // Свой движок запущен из папки установки (обычно его закрывает меню при выходе).
@@ -194,7 +209,8 @@ namespace ReplaySetup {
    var log=new List<string>();
    // Проверяем архив перед остановкой работающей копии.
    bool legacy=Directory.Exists(p.LegacyDir);
-   string have=EngineVersion(p)??(Directory.Exists(p.EngineDir)?null:EngineVersionIn(p.LegacyEngineDir)),zip=null;bool fetch=o.Engine&&have!=o.EngineVersion;
+   string have=EngineVersion(p)??(Directory.Exists(p.EngineDir)?null:EngineVersionIn(p.LegacyEngineDir)),zip=null;// Re-extract the verified embedded payload even for same-version repairs.
+   bool fetch=o.Engine&&(have!=o.EngineVersion||o.EngineVersion==EngineRelease.Version||o.EngineZip!=null);
    if(fetch)zip=FetchEngine(o);
    try{
     o.Progress("Устанавливаю…");

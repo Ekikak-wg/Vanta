@@ -22,7 +22,7 @@ namespace ReplayOverlay {
   readonly Dictionary<string,Image> clipImages=new Dictionary<string,Image>(StringComparer.OrdinalIgnoreCase);
   readonly Dictionary<string,TextBlock> clipLines=new Dictionary<string,TextBlock>(StringComparer.OrdinalIgnoreCase);
   readonly Dictionary<string,Border> clipRows=new Dictionary<string,Border>(StringComparer.OrdinalIgnoreCase);
-  DispatcherTimer playTimer;bool playing,syncing,previewSound,precise,toMp4=true,trimBusy,clipsLoading;double trimStart,trimEnd,clipLength;
+  DispatcherTimer playTimer;bool playing,syncing,previewSound,precise=true,toMp4=true,trimBusy,clipsLoading;double trimStart,trimEnd,clipLength;
   string ffmpegPath="",ffmpegFound,lastDirectory="";CancellationTokenSource trimCancel;
   RecordingIndicator indicator;readonly DispatcherTimer indicatorTimer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
   string indicatorMode=RecordingIndicator.RecordOnly,indicatorCorner="tr";
@@ -76,6 +76,7 @@ namespace ReplayOverlay {
    var vg=C<RadioButton>("ViewGrid");var vl=C<RadioButton>("ViewList");vg.IsChecked=gridView;vl.IsChecked=!gridView;
    vg.Click+=(s,e)=>{gridView=true;SavePrefs();RenderClips();};vl.Click+=(s,e)=>{gridView=false;SavePrefs();RenderClips();};
    C<Button>("FullscreenButton").Click+=(s,e)=>{if(selectedClip!=null)OpenViewer(selectedClip);};
+   var tracks=C<ComboBox>("PreviewTrack");tracks.SelectionChanged+=(s,e)=>Player.Track=tracks.SelectedIndex;
    var vs=C<Slider>("VolumeSlider");vs.Value=previewVolume;player.Volume=previewVolume;vs.ValueChanged+=(s,e)=>{previewVolume=e.NewValue;Player.Volume=previewVolume;if(e.NewValue>0&&!previewSound){previewSound=true;Player.IsMuted=false;UpdateSoundButton();}};vs.PreviewMouseUp+=(s,e)=>SavePrefs();
    UpdateSoundButton();}
 
@@ -157,7 +158,7 @@ namespace ReplayOverlay {
   void OpenViewer(ClipFile c){
    if(!File.Exists(c.Path)){Message("Файла уже нет");return;}
    double pos=selectedClip!=null&&selectedClip.Path==c.Path&&!c.IsImage?PlayPosition:0;PausePlayer();
-   try{var v=new MediaViewer(window,c.Path,c.IsImage,pos,previewVolume,!previewSound,preview,FindFfmpeg());dialogOpen=true;
+   try{var v=new MediaViewer(window,c.Path,c.IsImage,pos,previewVolume,!previewSound,preview,FindFfmpeg(),selectedClip==c?Player.Track:0);dialogOpen=true;
     v.Closed+=(p,vol)=>{dialogOpen=false;previewVolume=vol;C<Slider>("VolumeSlider").Value=vol;window.Activate();if(!c.IsImage&&selectedClip!=null&&selectedClip.Path==c.Path&&p>0){Player.Position=TimeSpan.FromSeconds(p);syncing=true;C<Slider>("PlaySlider").Value=Math.Min(C<Slider>("PlaySlider").Maximum,p);syncing=false;UpdatePlayTime();}};
     v.Show();}
    catch(Exception ex){dialogOpen=false;Message("Не открыть: "+ex.Message);}}
@@ -187,6 +188,7 @@ namespace ReplayOverlay {
     msg.Text="Загрузка…";Player.IsMuted=!previewSound;
     SetClipLength(c.Seconds);
     Player.Open(c.Path,FindFfmpeg(),c.Seconds,0,false);
+    Player.LoadTracks(C<ComboBox>("PreviewTrack"),0);
    }
    UpdatePlayButton();RenderTrim();C<ScrollViewer>("PageScroll").ScrollToTop();}
   void CloseDetail(){ClosePlayer();selectedClip=null;C<StackPanel>("ClipDetail").Visibility=Visibility.Collapsed;HighlightSelected();}
@@ -195,7 +197,7 @@ namespace ReplayOverlay {
   void ClosePlayer(){
    var sv=C<Image>("ShotView");if(sv!=null)sv.Source=null;
    if(playTimer!=null)playTimer.Stop();
-   playing=false;if(Player!=null)Player.Close();UpdatePlayButton();
+   playing=false;C<ComboBox>("PreviewTrack").Visibility=Visibility.Collapsed;if(Player!=null)Player.Close();UpdatePlayButton();
   }
   void PausePlayer(){if(!playing)return;Player.Pause();playing=false;playTimer.Stop();UpdatePlayButton();}
   void TogglePlay(){if(selectedClip==null||!Player.Loaded)return;
@@ -227,7 +229,7 @@ namespace ReplayOverlay {
    if(!trimBusy)C<Button>("TrimButton").Content=whole&&selectedClip!=null&&selectedClip.Extension.ToLowerInvariant()!=".mp4"?"Сохранить копию":"Сохранить отрезок";}
 
   void UpdateTrimOptions(){
-   C<TextBlock>("TrimModeHint").Text=precise?"Отрезок начнётся ровно с выбранного места. Видео пересчитывается заново — это займёт от нескольких секунд до минут.":"За долю секунды и без потери качества. Начало может сдвинуться назад до 2 секунд — видео режется только по опорным кадрам.";
+   C<TextBlock>("TrimModeHint").Text=precise?"Отрезок начнётся ровно с выбранного места. Видео пересчитывается заново — это займёт от нескольких секунд до минут.":"Копирование с ключевого кадра. Для других точек начала автоматически включится точная обрезка.";
    C<TextBlock>("TrimFormatHint").Text=toMp4?"MP4 открывается прямо в Discord и на телефоне. Качество то же.":"Как у исходного файла (обычно MKV). Discord покажет его только как файл для скачивания.";}
 
   string[] trackNamesNow=new string[6];
@@ -261,9 +263,21 @@ namespace ReplayOverlay {
    trimBusy=true;trimCancel=new CancellationTokenSource();var button=C<Button>("TrimButton");button.Content="Отменить";var progress=C<TextBlock>("TrimProgress");progress.Text="Сохраняю…";
    try{
     Action<double> report=p=>Ui(()=>{if(trimBusy)progress.Text="Сохраняю… "+(int)(p*100)+"%";});
+    if(!exact&&from>0){
+     exact=!await Task.Run(()=>Ffmpeg.KeyframeAt(Ffmpeg.Probe(ff),c.Path,from));
+     if(exact)progress.Text="Точная обрезка…";
+    }
     string nvencError=null;
     try{await Ffmpeg.Run(ff,Ffmpeg.TrimArgs(c.Path,part,from,to,exact,"h264_nvenc"),to-from,report,trimCancel.Token);}
-    catch(InvalidOperationException ex){if(!exact)throw;nvencError=ex.Message;}
+    catch(InvalidOperationException ex){exact=true;nvencError=ex.Message;}
+    if(!exact){
+     double actual=await Task.Run(()=>Ffmpeg.Duration(Ffmpeg.Probe(ff),part));
+     if(Math.Abs(actual-(to-from))>0.05){
+      exact=true;TryDelete(part);progress.Text="Уточняю границы…";
+      try{await Ffmpeg.Run(ff,Ffmpeg.TrimArgs(c.Path,part,from,to,true,"h264_nvenc"),to-from,report,trimCancel.Token);}
+      catch(InvalidOperationException ex){nvencError=ex.Message;}
+     }
+    }
     if(nvencError!=null){Log.Write("Обрезка: NVENC недоступен ("+nvencError+"), перекодирую процессором");TryDelete(part);
      await Ffmpeg.Run(ff,Ffmpeg.TrimArgs(c.Path,part,from,to,true,"libx264"),to-from,report,trimCancel.Token);}
     File.Move(part,output);Track(output);string srcGame;if(clipGames.TryGetValue(c.Path,out srcGame)){clipGames[output]=srcGame;SavePrefs();}

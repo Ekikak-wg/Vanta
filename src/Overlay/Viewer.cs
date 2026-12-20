@@ -19,6 +19,17 @@ namespace ReplayOverlay {
   readonly Image image;
   readonly int width,height;
   Process decoder,audio;
+  int track,opened;
+  public int Track {get{return track;}set{if(track==value||value<0)return;track=value;if(running)Decode();}}
+  public async void LoadTracks(ComboBox box,int selected){
+   int id=opened;string path=file,exe=ffmpeg;
+   box.Visibility=Visibility.Collapsed;box.Items.Clear();
+   var tracks=await System.Threading.Tasks.Task.Run(()=>Ffmpeg.AudioCodecs(Ffmpeg.Probe(exe),path));
+   if(id!=opened)return;
+   for(int i=0;i<tracks.Count;i++)box.Items.Add("Звук "+(i+1)+" · "+tracks[i]);
+   if(tracks.Count>0)box.SelectedIndex=Math.Min(selected,tracks.Count-1);
+   if(tracks.Count>1)box.Visibility=Visibility.Visible;
+  }
   string file,ffmpeg;
   bool running,muted;
   double volume=0.8,seconds,length;
@@ -35,11 +46,11 @@ namespace ReplayOverlay {
    set{seconds=Math.Max(0,value.TotalSeconds);if(length>0)seconds=Math.Min(seconds,length);if(Loaded)Decode();}
   }
   public void Open(string path,string exe,double duration,double start,bool play){
-   Close();file=path;ffmpeg=exe;length=duration;seconds=start;running=play;Decode();
+   Close();track=0;file=path;ffmpeg=exe;length=duration;seconds=start;running=play;Decode();
   }
   public void Play(){if(Loaded&&!running){running=true;Decode();}}
   public void Pause(){if(running){running=false;StopProcesses();}}
-  public void Close(){StopProcesses();file=null;running=false;seconds=0;image.Source=null;}
+  public void Close(){opened++;StopProcesses();file=null;running=false;seconds=0;image.Source=null;}
   static void Stop(ref Process process){
    var p=process;process=null;
    if(p==null)return;
@@ -47,14 +58,62 @@ namespace ReplayOverlay {
    p.Dispose();
   }
   void StopProcesses(){generation++;Stop(ref audio);Stop(ref decoder);}
-  void RefreshAudio(){
-   Stop(ref audio);
-   if(!running||muted||volume<=0||decoder==null)return;
-   string exe=Path.Combine(Path.GetDirectoryName(ffmpeg),"ffplay.exe");
-   if(!File.Exists(exe))return;
-   string args="-nodisp -autoexit -vn -loglevel quiet -volume "+(int)(volume*100)+" -ss "+Format(seconds)+" -i \""+file+"\"";
-   try{audio=Process.Start(new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true});}
-   catch(System.ComponentModel.Win32Exception ex){if(Status!=null)Status(ex.Message);}
+  // PCM is scaled per buffer, never change the Windows device volume.
+  [StructLayout(LayoutKind.Sequential,Pack=2)]
+  struct FormatPcm {public ushort tag,channels;public uint rate,bytes;public ushort align,bits,extra;}
+  [StructLayout(LayoutKind.Sequential)]
+  struct Header {public IntPtr data;public uint size,used;public IntPtr user;public uint flags,loops;public IntPtr next,reserved;}
+  [StructLayout(LayoutKind.Sequential)]
+  struct TimeInfo {public uint type,value,pad1,pad2;}
+  [DllImport("winmm.dll")]static extern int waveOutOpen(out IntPtr h,int device,ref FormatPcm fmt,IntPtr callback,IntPtr instance,int flags);
+  [DllImport("winmm.dll")]static extern int waveOutPrepareHeader(IntPtr h,IntPtr b,int size);
+  [DllImport("winmm.dll")]static extern int waveOutWrite(IntPtr h,IntPtr b,int size);
+  [DllImport("winmm.dll")]static extern int waveOutUnprepareHeader(IntPtr h,IntPtr b,int size);
+  [DllImport("winmm.dll")]static extern int waveOutReset(IntPtr h);
+  [DllImport("winmm.dll")]static extern int waveOutClose(IntPtr h);
+  [DllImport("winmm.dll")]static extern int waveOutGetPosition(IntPtr h,ref TimeInfo time,int size);
+  volatile int gain=800;
+  void RefreshAudio(){gain=muted?0:(int)(1000*volume);}
+  sealed class AudioClock {public volatile int ms=-1;}
+  void Feed(Stream stream,AudioClock clock,int token){
+   var fmt=new FormatPcm{tag=1,channels=2,rate=48000,bytes=192000,align=4,bits=16};
+   IntPtr h;
+   if(waveOutOpen(out h,-1,ref fmt,IntPtr.Zero,IntPtr.Zero,0)!=0)return;
+   int size=Marshal.SizeOf(typeof(Header)),index=0,submitted=0;
+   var blocks=new IntPtr[5];var data=new byte[3840];
+   try{
+    while(token==Volatile.Read(ref generation)){
+     var time=new TimeInfo{type=2};
+     if(submitted>0&&waveOutGetPosition(h,ref time,16)==0&&time.type==2)clock.ms=(int)(time.value/48);
+     IntPtr b=blocks[index];
+     if(b!=IntPtr.Zero){
+      if(waveOutUnprepareHeader(h,b,size)!=0){Thread.Sleep(4);continue;}
+     }else blocks[index]=b=Marshal.AllocHGlobal(size+data.Length);
+     int n=0;
+     while(n<data.Length){int count=stream.Read(data,n,data.Length-n);if(count==0)break;n+=count;}
+     if(n==0){for(int i=0;i<20&&Volatile.Read(ref generation)==token;i++)Thread.Sleep(5);break;}
+     int level=gain;
+     for(int i=0;i+1<n;i+=2){
+      int sample=(short)(data[i]|data[i+1]<<8)*level/1000;
+      data[i]=(byte)sample;data[i+1]=(byte)(sample>>8);
+     }
+     var hdr=new Header{data=IntPtr.Add(b,size),size=(uint)n};
+     Marshal.Copy(data,0,hdr.data,n);Marshal.StructureToPtr(hdr,b,false);
+     if(waveOutPrepareHeader(h,b,size)!=0||waveOutWrite(h,b,size)!=0)break;
+     submitted++;index=(index+1)%blocks.Length;
+    }
+   }catch(IOException){}catch(ObjectDisposedException){}
+   finally{
+    waveOutReset(h);
+    foreach(var b in blocks)if(b!=IntPtr.Zero){waveOutUnprepareHeader(h,b,size);Marshal.FreeHGlobal(b);}
+    waveOutClose(h);clock.ms=-1;
+   }
+  }
+  void StartAudio(double start,AudioClock clock,int token){
+   string args="-nostdin -v quiet -ss "+Format(start)+" -i \""+file+"\" -map 0:a:"+track+" -vn -af aresample=async=1:first_pts=0 -ac 2 -ar 48000 -f s16le pipe:1";
+   audio=Process.Start(new ProcessStartInfo(ffmpeg,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true});
+   var stream=audio.StandardOutput.BaseStream;
+   System.Threading.Tasks.Task.Run(()=>Feed(stream,clock,token));
   }
   static string Format(double value){return value.ToString("0.######",System.Globalization.CultureInfo.InvariantCulture);}
   async void Decode(){
@@ -65,7 +124,9 @@ namespace ReplayOverlay {
    try{
     await System.Threading.Tasks.Task.Delay(play?1:65);
     if(token!=generation)return;
-    string filter="fps=30,scale="+width+":"+height+":force_original_aspect_ratio=decrease,pad="+width+":"+height+":(ow-iw)/2:(oh-ih)/2";
+    int fps=width>640?60:30;
+    var sound=new AudioClock();
+    string filter="fps="+fps+",scale="+width+":"+height+":force_original_aspect_ratio=decrease,pad="+width+":"+height+":(ow-iw)/2:(oh-ih)/2";
     string args="-nostdin -v error -ss "+Format(start)+" -i \""+file+"\" -map 0:v:0 -an -vf "+filter+
      (play?"":" -frames:v 1")+" -pix_fmt bgra -f rawvideo pipe:1";
     decoder=Process.Start(new ProcessStartInfo(ffmpeg,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true});
@@ -73,7 +134,7 @@ namespace ReplayOverlay {
     var buffer=new byte[width*height*4];
     var bitmap=new WriteableBitmap(width,height,96,96,PixelFormats.Bgra32,null);
     var clock=new Stopwatch();
-    int frames=0;
+    int frames=0,audioBase=0;
     while(token==generation){
      bool complete=await System.Threading.Tasks.Task.Run(()=>ReadFrame(stream,buffer));
      if(token!=generation)return;
@@ -84,14 +145,17 @@ namespace ReplayOverlay {
      if(frames==0){
       image.Source=bitmap;
       if(Status!=null)Status("");
-      if(play)RefreshAudio();
+      if(play)StartAudio(start,sound,token);
       clock.Start();
      }
-     int delay=(int)(frames*1000L/30-clock.ElapsedMilliseconds);
+     int elapsed=sound.ms;
+     if(elapsed>=0){clock.Restart();audioBase=elapsed;}
+     int delay=(int)(frames*1000L/fps-clock.ElapsedMilliseconds-audioBase);
+     if(play&&delay < -75){frames++;continue;}
      if(delay>0)await System.Threading.Tasks.Task.Delay(delay);
      if(token!=generation)return;
      bitmap.WritePixels(new Int32Rect(0,0,width,height),buffer,width*4,0);
-     if(play)seconds=start+frames/30.0;
+     if(play)seconds=start+frames/(double)fps;
      frames++;
      if(!play)break;
     }
@@ -127,7 +191,7 @@ namespace ReplayOverlay {
   static Brush B(string c){return OverlayWindows.B(c);}
   static Button Btn(string glyph,string tip){return new Button{Content=new TextBlock{Text=glyph,FontFamily=OverlayWindows.Icons,FontSize=15,Foreground=B("#F5F6F7")},Width=40,Height=36,Padding=new Thickness(0),Background=B("#33FFFFFF"),ToolTip=tip,Margin=new Thickness(0,0,6,0)};}
 
-  public MediaViewer(Window owner,string path,bool isImage,double position,double volume,bool muted,bool capturable,string ffmpeg=null){
+  public MediaViewer(Window owner,string path,bool isImage,double position,double volume,bool muted,bool capturable,string ffmpeg=null,int track=0){
    w=new Window{Title="Replay — просмотр",WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,Background=B("#F0000000"),Topmost=true,ShowInTaskbar=false,Owner=owner,FontFamily=new FontFamily("Segoe UI"),Foreground=B("#F5F6F7"),UseLayoutRounding=true};
    var area=WF.Screen.FromHandle(new WindowInteropHelper(owner).Handle).Bounds;
    w.SourceInitialized+=(s,e)=>{var src=PresentationSource.FromVisual(w);double sx=1,sy=1;if(src!=null){sx=src.CompositionTarget.TransformFromDevice.M11;sy=src.CompositionTarget.TransformFromDevice.M22;}
@@ -139,10 +203,12 @@ namespace ReplayOverlay {
    Style sliderStyle=owner.TryFindResource(typeof(Slider)) as Style; // те же ползунки, что в меню
    if(!isImage){
     var display=new Image{Stretch=Stretch.Uniform};root.Children.Add(display);
-    player=new VideoPreview(display,1280,720){Volume=volume,IsMuted=muted};
+    player=new VideoPreview(display,1920,1080){Volume=volume,IsMuted=muted};
     play=Btn("","Пауза (пробел)");play.Click+=(s,e)=>Toggle();bar.Children.Add(play);
-    seek=new Slider{Width=Math.Max(300,area.Width*0.45),VerticalAlignment=VerticalAlignment.Center,IsMoveToPointEnabled=true,Margin=new Thickness(4,0,12,0)};seek.ValueChanged+=(s,e)=>{if(!syncing)player.Position=TimeSpan.FromSeconds(e.NewValue);UpdateTime();};if(sliderStyle!=null)seek.Style=sliderStyle;bar.Children.Add(seek);
+    seek=new Slider{Width=Math.Max(300,area.Width*0.32),VerticalAlignment=VerticalAlignment.Center,IsMoveToPointEnabled=true,Margin=new Thickness(4,0,12,0)};seek.ValueChanged+=(s,e)=>{if(!syncing)player.Position=TimeSpan.FromSeconds(e.NewValue);UpdateTime();};if(sliderStyle!=null)seek.Style=sliderStyle;bar.Children.Add(seek);
     time=new TextBlock{FontSize=13,Foreground=B("#C4CAD2"),VerticalAlignment=VerticalAlignment.Center,Width=120};bar.Children.Add(time);
+    var tracks=new ComboBox{Width=132,VerticalAlignment=VerticalAlignment.Center,Visibility=Visibility.Collapsed,Margin=new Thickness(0,0,8,0)};
+    tracks.SelectionChanged+=(s,e)=>player.Track=tracks.SelectedIndex;bar.Children.Add(tracks);
     var mute=Btn(muted?"":"","Звук вкл / выкл");mute.Click+=(s,e)=>{player.IsMuted=!player.IsMuted;((TextBlock)mute.Content).Text=player.IsMuted?"":"";};bar.Children.Add(mute);
     var vol=new Slider{Width=110,Minimum=0,Maximum=1,Value=volume,VerticalAlignment=VerticalAlignment.Center,ToolTip="Громкость"};vol.ValueChanged+=(s,e)=>{player.Volume=e.NewValue;if(player.IsMuted&&e.NewValue>0){player.IsMuted=false;((TextBlock)mute.Content).Text="";}};if(sliderStyle!=null)vol.Style=sliderStyle;bar.Children.Add(vol);
     player.MediaEnded+=()=>{playing=false;player.Pause();((TextBlock)play.Content).Text="";};
@@ -154,7 +220,7 @@ namespace ReplayOverlay {
      double duration=await System.Threading.Tasks.Task.Run(()=>Ffmpeg.Duration(Ffmpeg.Probe(ffmpeg),path));
      if(!w.IsVisible)return;
      seek.Maximum=Math.Max(1,duration);
-     player.Open(path,ffmpeg,duration,position,true);playing=true;timer.Start();UpdateTime();
+     player.Open(path,ffmpeg,duration,position,false);player.Track=track;player.LoadTracks(tracks,track);player.Play();playing=true;timer.Start();UpdateTime();
     };}
    else{
     var bi=new BitmapImage();bi.BeginInit();bi.CacheOption=BitmapCacheOption.OnLoad;bi.UriSource=new Uri(path);bi.EndInit();bi.Freeze();

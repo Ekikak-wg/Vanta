@@ -200,6 +200,14 @@ namespace ReplayOverlay {
   // Для задачи «Close engine» (тот же уровень прав, что у движка): закрыть копию и дождаться выхода.
   public static int CloseHere(EngineHome home){int left=0;foreach(var p in home.Running()){if(EngineWindows.Close(p.Id)&&p.WaitForExit(10000))continue;left++;}return left;}
   public bool IsProcess(string exeName){return string.Equals(exeName,home.ProcessName,StringComparison.OrdinalIgnoreCase)||string.Equals(exeName,"obs32",StringComparison.OrdinalIgnoreCase);}
+  void WatchStartup(){
+   Task.Run(async ()=>{
+    for(int i=0;i<120&&!Connected;i++){
+     try{RemoveTrayIcon();}catch(Exception){}
+     await Task.Delay(100);
+    }
+   });
+  }
   public bool LaunchHidden(bool startReplay,string reason){
    if(IsRunning)return false;string exe=home.Executable;
    if(!home.Installed){Log.Write("Движок записи не установлен: нет "+exe);var h=Status;if(h!=null)h(NotInstalled);return false;}
@@ -208,9 +216,9 @@ namespace ReplayOverlay {
    // Есть задачи Планировщика — движок запускается с правами администратора (повышенный приоритет на видеокарте).
    // Повтор задача сама не включает: его включает меню после подключения.
    if(EngineTasks.Installed()){
-    if(EngineTasks.Run(EngineTasks.Start)){Log.Write("Движок записи запущен с приоритетом на видеокарте ("+reason+")");return true;}
+    if(EngineTasks.Run(EngineTasks.Start)){WatchStartup();Log.Write("Движок записи запущен с приоритетом на видеокарте ("+reason+")");return true;}
     Log.Write("Задача Планировщика не запустила движок — запускаю обычным способом");}
-   try{Process.Start(new ProcessStartInfo(exe,home.HiddenArgs+(startReplay?" --startreplaybuffer":"")){WorkingDirectory=Path.GetDirectoryName(exe),UseShellExecute=true});Log.Write("Движок записи запущен ("+reason+")");return true;}
+   try{Process.Start(new ProcessStartInfo(exe,home.HiddenArgs+(startReplay?" --startreplaybuffer":"")){WorkingDirectory=Path.GetDirectoryName(exe),WindowStyle=ProcessWindowStyle.Hidden,UseShellExecute=true});WatchStartup();Log.Write("Движок записи запущен ("+reason+")");return true;}
    catch(Exception ex){Log.Write("Не удалось запустить движок записи: "+ex.Message);return false;}}
 
 

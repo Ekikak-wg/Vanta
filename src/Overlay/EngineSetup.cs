@@ -22,7 +22,7 @@ namespace ReplayOverlay {
    IniSet(Path.Combine(cfg,"global.ini"),"General","ProcessPriority","AboveNormal"); // выше обычного: игра реже отнимает у записи процессор
    string user=Path.Combine(cfg,"user.ini");
    IniSet(user,"General","FirstRun","true");IniSet(user,"General","ConfirmOnExit","false");
-   IniSet(user,"BasicWindow","SysTrayEnabled","true");IniSet(user,"BasicWindow","SysTrayWhenStarted","true");IniSet(user,"BasicWindow","PreviewEnabled","false");
+   IniSet(user,"BasicWindow","SysTrayEnabled","false");IniSet(user,"BasicWindow","SysTrayWhenStarted","true");IniSet(user,"BasicWindow","PreviewEnabled","false");
    if(IniGet(user,"Basic","Profile")==null){IniSet(user,"Basic","Profile",Profile);IniSet(user,"Basic","ProfileDir",Profile);IniSet(user,"Basic","SceneCollection",Profile);IniSet(user,"Basic","SceneCollectionFile",Profile);}
    if(!File.Exists(home.WebSocketConfig)){
     int port=FreePort(4466);Directory.CreateDirectory(Path.GetDirectoryName(home.WebSocketConfig));
@@ -47,6 +47,7 @@ namespace ReplayOverlay {
     File.WriteAllText(scenes,Json.Encode(Collection(screen.Width,screen.Height)),new UTF8Encoding(false));
     log.Add("Движок записи: сцены «"+GameScene+"» и «"+ScreenScene+"», звук рабочего стола и микрофон");}
    else if(RepairScreenMonitor(scenes))log.Add("Движок записи: захват экрана переключён на основной монитор");
+   ClearBackup(scenes);
    if(!GameCaptureAvailable(home)&&UseWindowCapture(scenes))
     log.Add("Захват игры недоступен. Для игры включён захват окна Windows.");
    return log;}
@@ -113,6 +114,25 @@ namespace ReplayOverlay {
    return string.IsNullOrEmpty(path)?screen.DeviceName:path;
   }
 
+  public const string BackupWindow="Vanta · резерв игры";
+  static void ClearBackup(string file){
+   string data=File.ReadAllText(file);
+   if(!data.Contains(BackupWindow))return;
+   var collection=Json.Decode(data);
+   var sources=(object[])collection["sources"];
+   var backup=sources.Select(Json.Obj).FirstOrDefault(s=>Json.Str(s,"name")==BackupWindow&&Json.Str(s,"id")=="window_capture");
+   if(backup==null)return;
+   collection["sources"]=sources.Where(s=>Json.Str(Json.Obj(s),"name")!=BackupWindow).ToArray();
+   foreach(var scene in sources.Select(Json.Obj).Where(s=>Json.Str(s,"id")=="scene")){
+    var settings=Json.Obj(scene["settings"]);
+    object items;
+    if(settings.TryGetValue("items",out items)&&items is object[])
+     settings["items"]=((object[])items).Where(i=>Json.Str(Json.Obj(i),"name")!=BackupWindow).ToArray();
+   }
+   string staged=file+".vanta.tmp";
+   File.WriteAllText(staged,Json.Encode(collection),new UTF8Encoding(false));
+   File.Replace(staged,file,null);
+  }
   static bool GameCaptureAvailable(EngineHome home){
    if(!home.Installed)return true;
    foreach(string arch in new[]{"64","32"}){

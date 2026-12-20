@@ -111,6 +111,7 @@ static class EngineTest {
     var first=EngineSetup.Prepare(home,folder);
     string cfg=home.ConfigRoot,user=System.IO.Path.Combine(cfg,"user.ini"),ini=System.IO.Path.Combine(cfg,@"basic\profiles\Replay\basic.ini");
     Check(System.IO.File.Exists(System.IO.Path.Combine(root,"portable_mode.txt"))&&System.IO.File.Exists(System.IO.Path.Combine(root,"disable_updater.txt")),"портативный режим и запрет обновлений");
+    Check(EngineSetup.IniGet(user,"BasicWindow","SysTrayEnabled")=="false","движок не создаёт собственный значок");
     Check(EngineSetup.IniGet(user,"General","FirstRun")=="true"&&EngineSetup.IniGet(user,"BasicWindow","SysTrayWhenStarted")=="true"&&EngineSetup.IniGet(user,"Basic","Profile")=="Replay","user.ini: без мастера, в трей, профиль Replay");
     Check(EngineSetup.IniGet(System.IO.Path.Combine(cfg,"global.ini"),"General","EnableAutoUpdates")=="false"&&EngineSetup.IniGet(System.IO.Path.Combine(cfg,"global.ini"),"General","ProcessPriority")=="AboveNormal","global.ini: обновления выключены, приоритет выше обычного");
     string taskXml=EngineTasks.TaskXml("S-1-5-21-1",home.Executable,home.HiddenArgs+" & <x>",root);
