@@ -114,6 +114,8 @@ static class EngineTest {
     Check(EngineSetup.IniGet(user,"BasicWindow","SysTrayEnabled")=="false","движок не создаёт собственный значок");
     Check(EngineSetup.IniGet(user,"General","FirstRun")=="true"&&EngineSetup.IniGet(user,"BasicWindow","SysTrayWhenStarted")=="true"&&EngineSetup.IniGet(user,"Basic","Profile")=="Replay","user.ini: без мастера, в трей, профиль Replay");
     Check(EngineSetup.IniGet(System.IO.Path.Combine(cfg,"global.ini"),"General","EnableAutoUpdates")=="false"&&EngineSetup.IniGet(System.IO.Path.Combine(cfg,"global.ini"),"General","ProcessPriority")=="AboveNormal","global.ini: обновления выключены, приоритет выше обычного");
+    var start=home.HiddenStart(false);
+    Check(start.WindowStyle==System.Diagnostics.ProcessWindowStyle.Hidden&&!start.UseShellExecute&&start.EnvironmentVariables["QT_QPA_PLATFORM"]=="minimal"&&start.FileName==home.Executable&&start.Arguments.Contains("--minimize-to-tray"),"общий скрытый запуск для обычного и повышенного приоритета");
     string taskXml=EngineTasks.TaskXml("S-1-5-21-1",home.Executable,home.HiddenArgs+" & <x>",root);
     var task=new System.Xml.XmlDocument();task.LoadXml(taskXml.Substring(taskXml.IndexOf("?>")+2)); // объявление UTF-16 — для файла, строку разбираем без него
     var ns=new System.Xml.XmlNamespaceManager(task.NameTable);ns.AddNamespace("t","http://schemas.microsoft.com/windows/2004/02/mit/task");

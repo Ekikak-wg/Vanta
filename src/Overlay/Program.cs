@@ -782,6 +782,16 @@ namespace ReplayOverlay {
  public static class Program {
   [STAThread] public static void Main(string[] args){
    // Служебные запуски (задачи Планировщика и запрос прав): делают одно действие и выходят, основное меню не трогают.
+   if(args.Contains(Brand.EngineStartArg)){
+    var home=EngineHome.Find();
+    try{
+     if(!home.Installed){Environment.Exit(1);return;}
+     if(home.Running().Length==0)using(var child=Process.Start(home.HiddenStart(false))){
+      if(child==null){Environment.Exit(1);return;}
+     }
+    }catch(Exception ex){Log.Write("Запуск движка: "+ex.Message);Environment.Exit(1);}
+    return;
+   }
    if(args.Contains(EngineTasks.CloseArg)){Environment.Exit(ObsEngine.CloseHere(EngineHome.Find())==0?0:1);return;}
    if(args.Contains(EngineTasks.InstallArg)||args.Contains(EngineTasks.RemoveArg)){
     try{if(args.Contains(EngineTasks.RemoveArg))EngineTasks.Remove();else{var home=EngineHome.Find();if(!home.Installed)throw new InvalidOperationException("Движок записи не найден рядом с меню");EngineTasks.Install(home,Assembly.GetExecutingAssembly().Location);}Environment.Exit(0);}

@@ -9,6 +9,18 @@ namespace ReplayOverlay {
   public const string Settings="vanta-settings.json",LogFile="vanta.log",LogOld="vanta.1.log";
   public const string InstallFolder="Vanta",Shortcut="Vanta.lnk",RunValue="Vanta",UninstallKey="Vanta";
   public const string TaskStart=@"Vanta\Engine",TaskStop=@"Vanta\Close engine";
+  public const string EngineStartArg="--start-engine-hidden";
+  public static bool HiddenTaskInstalled(){
+   try{
+    var info=new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"schtasks.exe"),"/query /tn \""+TaskStart+"\" /xml"){
+     UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+    using(var p=System.Diagnostics.Process.Start(info)){
+     string xml=p.StandardOutput.ReadToEnd().Replace("\0","");
+     p.StandardError.ReadToEnd();
+     return p.WaitForExit(5000)&&p.ExitCode==0&&xml.Contains("<Arguments>"+EngineStartArg+"</Arguments>");
+    }
+   }catch(Exception){return false;}
+  }
   public const string Repo="https://github.com/Ekikak-wg/Vanta"; // прежний адрес Replay-OBS GitHub перенаправляет сюда
   public const string Tagline="Меню мгновенного повтора поверх игр";
 

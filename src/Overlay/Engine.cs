@@ -84,6 +84,14 @@ namespace ReplayOverlay {
   public string Root,Executable;
   public string ProcessName="obs64";
   public string HiddenArgs="--portable --disable-updater --minimize-to-tray --disable-shutdown-check";
+  // Qt minimal does not create native windows or a tray icon. Scope it to the child.
+  public ProcessStartInfo HiddenStart(bool replay){
+   var info=new ProcessStartInfo(Executable,HiddenArgs+(replay?" --startreplaybuffer":"")){
+    WorkingDirectory=Path.GetDirectoryName(Executable),WindowStyle=ProcessWindowStyle.Hidden,UseShellExecute=false,CreateNoWindow=true};
+   info.EnvironmentVariables["QT_QPA_PLATFORM"]="minimal";
+   info.EnvironmentVariables["QT_STYLE_OVERRIDE"]="Fusion";
+   return info;
+  }
   public string PreferredFolder;                       // папка записей для нового профиля (прежняя папка пользователя)
   public string ConfigRoot{get{return Path.Combine(Root,@"config\obs-studio");}}
   public string WebSocketConfig{get{return Path.Combine(ConfigRoot,@"plugin_config\obs-websocket\config.json");}}
@@ -139,10 +147,19 @@ namespace ReplayOverlay {
    var list=new List<string>();
    EnumWindows((h,l)=>{int id;GetWindowThreadProcessId(h,out id);if(id==pid&&IsWindowVisible(h)){var sb=new System.Text.StringBuilder(256);GetWindowText(h,sb,256);list.Add(sb.ToString());}return true;},IntPtr.Zero);
    return list;}
+  [DllImport("user32.dll")]static extern bool PostThreadMessage(int thread,uint msg,IntPtr w,IntPtr l);
   public static bool Close(int pid){
    IntPtr main=IntPtr.Zero;
    EnumWindows((h,l)=>{int id;GetWindowThreadProcessId(h,out id);if(id==pid){var sb=new System.Text.StringBuilder(256);GetWindowText(h,sb,256);if(sb.ToString().StartsWith("OBS ")){main=h;return false;}}return true;},IntPtr.Zero);
-   return main!=IntPtr.Zero&&PostMessage(main,0x10,IntPtr.Zero,IntPtr.Zero);}
+   if(main!=IntPtr.Zero)return PostMessage(main,0x10,IntPtr.Zero,IntPtr.Zero);
+   // Qt minimal has no HWND. WM_QUIT on the main event loop lets OBS finalize outputs.
+   try{
+    using(var p=Process.GetProcessById(pid)){
+     var first=p.Threads.Cast<ProcessThread>().OrderBy(t=>t.StartTime).First();
+     return PostThreadMessage(first.Id,0x12,IntPtr.Zero,IntPtr.Zero);
+    }
+   }catch(Exception){return false;}
+  }
  }
 
  // Движок OBS Studio: запросы obs-websocket v5 и их события.
@@ -200,14 +217,6 @@ namespace ReplayOverlay {
   // Для задачи «Close engine» (тот же уровень прав, что у движка): закрыть копию и дождаться выхода.
   public static int CloseHere(EngineHome home){int left=0;foreach(var p in home.Running()){if(EngineWindows.Close(p.Id)&&p.WaitForExit(10000))continue;left++;}return left;}
   public bool IsProcess(string exeName){return string.Equals(exeName,home.ProcessName,StringComparison.OrdinalIgnoreCase)||string.Equals(exeName,"obs32",StringComparison.OrdinalIgnoreCase);}
-  void WatchStartup(){
-   Task.Run(async ()=>{
-    for(int i=0;i<120&&!Connected;i++){
-     try{RemoveTrayIcon();}catch(Exception){}
-     await Task.Delay(100);
-    }
-   });
-  }
   public bool LaunchHidden(bool startReplay,string reason){
    if(IsRunning)return false;string exe=home.Executable;
    if(!home.Installed){Log.Write("Движок записи не установлен: нет "+exe);var h=Status;if(h!=null)h(NotInstalled);return false;}
@@ -216,9 +225,9 @@ namespace ReplayOverlay {
    // Есть задачи Планировщика — движок запускается с правами администратора (повышенный приоритет на видеокарте).
    // Повтор задача сама не включает: его включает меню после подключения.
    if(EngineTasks.Installed()){
-    if(EngineTasks.Run(EngineTasks.Start)){WatchStartup();Log.Write("Движок записи запущен с приоритетом на видеокарте ("+reason+")");return true;}
+    if(EngineTasks.Run(EngineTasks.Start)){Log.Write("Движок записи запущен с приоритетом на видеокарте ("+reason+")");return true;}
     Log.Write("Задача Планировщика не запустила движок — запускаю обычным способом");}
-   try{Process.Start(new ProcessStartInfo(exe,home.HiddenArgs+(startReplay?" --startreplaybuffer":"")){WorkingDirectory=Path.GetDirectoryName(exe),WindowStyle=ProcessWindowStyle.Hidden,UseShellExecute=true});WatchStartup();Log.Write("Движок записи запущен ("+reason+")");return true;}
+   try{using(Process.Start(home.HiddenStart(startReplay))){}Log.Write("Движок записи запущен ("+reason+")");return true;}
    catch(Exception ex){Log.Write("Не удалось запустить движок записи: "+ex.Message);return false;}}
 
 

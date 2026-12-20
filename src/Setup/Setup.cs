@@ -247,7 +247,7 @@ namespace ReplaySetup {
    // Приоритет на видеокарте: задачи Планировщика создаёт само меню с правами администратора (один запрос Windows).
    if(!p.Test&&o.Engine){
     bool had=TasksExist(),old=LegacyTasksExist(); // задачи под прежним именем указывают на старые пути — их заменяют новые
-    if(o.GpuPriority&&(!had||old))log.Add(RunElevated(p.Exe,"--install-engine-tasks")&&TasksExist()&&!LegacyTasksExist()?"Приоритет записи на видеокарте включён":"Приоритет на видеокарте не включён (Windows не дала прав) — его можно включить в меню: Настройки → Система");
+    if(o.GpuPriority&&(!had||old||!Brand.HiddenTaskInstalled()||Schtasks("/query /tn \""+TaskStop+"\"")!=0))log.Add(RunElevated(p.Exe,"--install-engine-tasks")&&Brand.HiddenTaskInstalled()&&!LegacyTasksExist()?"Приоритет записи на видеокарте включён":"Приоритет на видеокарте не включён (Windows не дала прав) — его можно включить в меню: Настройки → Система");
     else if(!o.GpuPriority&&(had||old))log.Add(RemoveTasks(p.Exe,true)?"Приоритет записи на видеокарте выключен":"Задачи приоритета не удалены");
     else if(had)log.Add("Приоритет записи на видеокарте включён");}
 

@@ -14,12 +14,12 @@ namespace ReplayOverlay {
   public const string Start=Brand.TaskStart,Stop=Brand.TaskStop;
   public const string InstallArg="--install-engine-tasks",RemoveArg="--remove-engine-tasks",CloseArg="--close-engine";
 
-  public static bool Installed(){return Schtasks("/query /tn \""+Start+"\"")==0&&Schtasks("/query /tn \""+Stop+"\"")==0;}
+  public static bool Installed(){return Brand.HiddenTaskInstalled()&&Schtasks("/query /tn \""+Stop+"\"")==0;}
   public static bool Run(string task){return Schtasks("/run /tn \""+task+"\"")==0;}
 
   // Выполняется в процессе с правами администратора (Vanta.exe --install-engine-tasks); заодно убираются задачи под прежним именем.
   public static void Install(EngineHome home,string overlayExe){
-   Create(Start,home.Executable,home.HiddenArgs);
+   Create(Start,overlayExe,Brand.EngineStartArg);
    Create(Stop,overlayExe,CloseArg);
    RemoveLegacy();}
   public static void Remove(){Schtasks("/delete /tn \""+Start+"\" /f");Schtasks("/delete /tn \""+Stop+"\" /f");RemoveLegacy();}
